@@ -357,7 +357,7 @@
     var licenseKey = getStored(SUITE_KEY);
     if (!licenseKey) {
       setStatus("No license activated on this installation.", false);
-      showGate("Enter your license key to activate ToolKeeper and SceneKeeper on this installation.", true);
+      showGate("Enter your license key to activate " + extensionName + " on this installation.", true);
       announceReady();
       return;
     }
@@ -378,7 +378,7 @@
         return;
       }
       setStatus(describeError(error), true);
-      showGate("Enter a valid license key to activate ToolKeeper and SceneKeeper.", true);
+      showGate("Enter a valid license key to activate " + extensionName + " on this installation.", true);
     }
   }
 
@@ -422,7 +422,7 @@
   if (manage) manage.addEventListener("click", function () {
     var settingsDialog = document.getElementById("settings-dialog") || document.getElementById("settings-modal");
     if (settingsDialog && typeof settingsDialog.close === "function" && settingsDialog.open) settingsDialog.close();
-    showGate("Enter a license key to activate or verify ToolKeeper and SceneKeeper.", !licensed);
+    showGate("Enter a license key to activate or verify " + extensionName + " on this installation.", !licensed);
   });
 
   if (!/^https:\/\/[^/\s]+(?:\/|$)/i.test(apiBaseUrl)) {
@@ -439,4 +439,5 @@
   };
   if (extensionName === "ToolKeeper") window.ToolKeeperLicense = publicApi;
   if (extensionName === "SceneKeeper") window.SceneKeeperLicense = publicApi;
+  if (extensionName === "SequenceKeeper") window.SequenceKeeperLicense = publicApi;
 })();

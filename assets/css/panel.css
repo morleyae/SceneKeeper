@@ -708,11 +708,26 @@
       background: var(--surface);
     }
 
-    .help-modal-content h2 {
-      margin: 0 32px 10px 0;
+    .help-modal-heading {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 0 0 8px;
+    }
+
+    .help-modal-content h2,
+    .help-modal-heading h2 {
+      margin: 0;
       color: var(--text);
       font-size: 14px;
       font-weight: 700;
+    }
+
+    .help-modal-heading .settings-close {
+      position: static;
+      flex: 0 0 28px;
     }
 
     .help-list {
@@ -797,11 +812,16 @@
       font-weight: 700;
     }
     .settings-modal-heading {
+      position: sticky;
+      top: -14px;
+      z-index: 2;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      margin: 0 0 8px;
+      margin: -14px 0 8px;
+      padding: 14px 0 8px;
+      background: var(--surface);
     }
     .settings-modal-heading h2 { margin: 0; }
     .settings-modal-heading .settings-close {
@@ -1003,9 +1023,9 @@
     .settings-switch-track {
       position: relative;
       width: 34px;
-      height: 19px;
+      height: 20px;
       border: 1px solid #60717d;
-      border-radius: 3px;
+      border-radius: 999px;
       background: #34434d;
       transition: background-color 120ms ease, border-color 120ms ease;
     }
@@ -1014,8 +1034,8 @@
       position: absolute;
       top: 2px;
       left: 2px;
-      width: 13px;
-      height: 13px;
+      width: 14px;
+      height: 14px;
       border-radius: 50%;
       background: #dce7ed;
       content: "";
@@ -1024,11 +1044,11 @@
 
     .settings-switch input:checked + .settings-switch-track {
       border-color: var(--accent);
-      background: rgba(75,159,225,0.36);
+      background: var(--accent);
     }
 
     .settings-switch input:checked + .settings-switch-track::after {
-      transform: translateX(15px);
+      transform: translateX(14px);
       background: #ffffff;
     }
 
@@ -1585,6 +1605,7 @@
     }
 
     .favorite-results {
+      overflow-anchor: none;
       flex: 1 1 0;
       width: 100%;
       min-width: 0;
@@ -1825,6 +1846,35 @@
       width: 100%;
       height: 100%;
       aspect-ratio: auto;
+    }
+
+    .clip-used-badge {
+      position: absolute;
+      z-index: 4;
+      right: 6px;
+      bottom: 6px;
+      display: grid;
+      width: 14px;
+      min-width: 14px;
+      min-height: 14px;
+      height: 14px;
+      place-items: center;
+      margin: 0;
+      padding: 0;
+      border: 1px solid rgba(226, 240, 232, 0.42);
+      border-radius: 3px;
+      background: rgba(72, 121, 92, 0.78);
+      backdrop-filter: blur(4px);
+      box-shadow: 0 1px 3px rgba(0,0,0,0.22);
+    }
+
+    .clip-used-badge::before {
+      content: "";
+      width: 7px;
+      height: 4px;
+      border-left: 1.5px solid rgba(239, 247, 242, 0.96);
+      border-bottom: 1.5px solid rgba(239, 247, 242, 0.96);
+      transform: translateY(-1px) rotate(-45deg);
     }
 
     .favorite-clip-grid .favorite-result .favorite-clip-thumbnail {
@@ -3044,6 +3094,56 @@
       z-index: 1600;
     }
 
+    #explorer-restore-dialog {
+      z-index: 1650;
+    }
+
+    .explorer-restore-dialog {
+      position: fixed;
+      z-index: 1650;
+      top: 8px;
+      left: 50%;
+      width: min(420px, calc(100% - 18px));
+      transform: translate(-50%, -120%);
+      opacity: 0;
+      transition: transform 220ms ease, opacity 220ms ease;
+      pointer-events: none;
+    }
+
+    .explorer-restore-dialog.is-visible {
+      transform: translate(-50%, 0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .explorer-restore-content {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 42px;
+      padding: 7px 8px 7px 12px;
+      border: 1px solid var(--border);
+      border-top: 2px solid var(--suite-success);
+      border-radius: 6px;
+      background: var(--surface);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.38);
+    }
+
+    .explorer-restore-title {
+      min-width: 0;
+      margin: 0;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .explorer-restore-actions {
+      display: flex;
+      flex: 0 0 auto;
+      gap: 6px;
+    }
+
     #error-dialog {
       z-index: 1800;
     }
@@ -3086,11 +3186,27 @@
       margin-right: 0;
       padding-right: 44px;
     }
+    .library-data-page-content.panel-fullscreen-content > h2,
+    #random-marker-insert-dialog .random-marker-title-row,
+    #save-clip-dialog > .confirm-box-content.panel-fullscreen-content > h2 {
+      position: sticky;
+      top: 0;
+      z-index: 4;
+      padding-top: 8px;
+      padding-bottom: 8px;
+      background: var(--surface);
+    }
     .panel-fullscreen-modal > .panel-fullscreen-content > .confirm-copy { padding-right: 44px; }
     .panel-fullscreen-modal .settings-close { display: none; }
-    #settings-modal:not([hidden]) ~ #panel-fullscreen-close { display: none; }
     #settings-modal.panel-fullscreen-modal > .settings-modal-content { padding-top: 14px; }
-    #settings-modal .settings-modal-heading .settings-close { display: grid; }
+    .help-modal-content.panel-fullscreen-content > .help-modal-heading {
+      position: sticky;
+      top: -14px;
+      z-index: 4;
+      margin: -14px 0 8px;
+      padding: 14px 0 8px;
+      background: var(--surface);
+    }
     .panel-fullscreen-close {
       position: fixed;
       top: 8px;
@@ -3128,6 +3244,7 @@
     .missing-footage-content.panel-fullscreen-content { display: flex; flex-direction: column; overflow: hidden; }
     .missing-footage-list { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
     .help-modal-content.panel-fullscreen-content { display: flex; flex-direction: column; overflow-y: auto; }
+    .help-modal-content.panel-fullscreen-content .help-modal-heading h2 { margin: 0; }
     .help-modal-content.panel-fullscreen-content .help-list { flex: 1 1 auto; align-content: start; }
     .settings-modal-content.panel-fullscreen-content { overflow-y: auto; }
     .export-data-dialog-content.panel-fullscreen-content { display: flex; flex-direction: column; overflow: hidden; }

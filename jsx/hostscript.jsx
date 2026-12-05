@@ -146,6 +146,7 @@ var CLIP_TIMESTAMP_MATCH_TOLERANCE = 0.000001;
 var pendingClipFavoriteDuplicateSave = null;
 var activeClipLibraryActionSnapshot = null;
 var lastClipFavoriteSavedId = "";
+var lastClipFavoriteSavedRecord = null;
 var sceneLastReplacedLayer = null;
 var pendingClipFavoriteCapture = null;
 var clipToolUndoHistory = [];
@@ -1572,6 +1573,53 @@ function listClipFavorites() {
     return lines.join("\n");
 }
 
+function sceneKeeperGetClipFavoriteUsageV2() {
+    var records = readClipFavoriteRecords();
+    if (!records.length) return "NO_CLIP_USAGE";
+
+    var usageCounts = {};
+    var visitedComps = {};
+
+    function countRecord(record, layer, comp) {
+        if (!record || !layer) return;
+        var clipId = String(record.clipId || "");
+        if (!clipId) return;
+
+        var savedSourceIn = Number(record.sourceIn);
+        var currentSourceIn = Number(layer.inPoint) - Number(layer.startTime);
+        var frameRate = comp && Number(comp.frameRate) > 0 ? Number(comp.frameRate) : 30;
+        var inPointTolerance = 200 / frameRate;
+        if (!isNaN(savedSourceIn) && !isNaN(currentSourceIn) && Math.abs(currentSourceIn - savedSourceIn) > inPointTolerance) {
+            return;
+        }
+
+        if (!usageCounts[clipId]) usageCounts[clipId] = 0;
+        usageCounts[clipId]++;
+    }
+
+    for (var compIndex = 1; compIndex <= app.project.numItems; compIndex++) {
+        var comp = app.project.item(compIndex);
+        if (!(comp instanceof CompItem)) continue;
+        var compKey = "$" + compIndex;
+        if (visitedComps[compKey]) continue;
+        visitedComps[compKey] = true;
+
+        for (var layerIndex = 1; layerIndex <= comp.numLayers; layerIndex++) {
+            var layer = comp.layer(layerIndex);
+            countRecord(sceneClipRecordForLayer(layer, records), layer, comp);
+        }
+    }
+
+    var lines = [];
+    for (var recordIndex = 0; recordIndex < records.length; recordIndex++) {
+        var record = records[recordIndex];
+        var clipId = String(record.clipId || "");
+        if (!clipId) continue;
+        lines.push(encodeURIComponent(clipId) + "\t" + String(usageCounts[clipId] || 0));
+    }
+    return lines.length ? lines.join("\n") : "NO_CLIP_USAGE";
+}
+
 function listClipFavoriteFootageStatus() {
     var records = readClipFavoriteRecords();
     if (!records.length) {
@@ -2534,8 +2582,9 @@ function saveSelectedClipFavorite(encodedFolderId, savePosition, saveScale, save
         return "ERROR: Could not save the clip. " + (sceneKeeperDataFolderError || "Check that the SceneKeeper data folder is writable.");
     }
     lastClipFavoriteSavedId = newRecord.clipId;
+    lastClipFavoriteSavedRecord = newRecord;
     pendingClipFavoriteCapture = null;
-    return "Saved clip: " + displayName + " from " + layer.source.name + " (" + sourceIn.toFixed(2) + "–" + sourceOut.toFixed(2) + "s).";
+    return "Saved clip: " + displayName + " from " + layer.source.name + " (" + sourceIn.toFixed(2) + "–" + sourceOut.toFixed(2) + "s).|CLIP_RECORD|" + encodeURIComponent(JSON.stringify(newRecord));
 }
 
 function confirmClipFavoriteDuplicateSave() {
@@ -2555,7 +2604,8 @@ function confirmClipFavoriteDuplicateSave() {
         return "ERROR: Could not save the clip. " + (sceneKeeperDataFolderError || "Check that the SceneKeeper data folder is writable.");
     }
     lastClipFavoriteSavedId = record.clipId;
-    return "DUPLICATE_SAVED|" + encodeURIComponent(record.clipId) + "|" + encodeURIComponent(record.displayName);
+    lastClipFavoriteSavedRecord = record;
+    return "DUPLICATE_SAVED|" + encodeURIComponent(record.clipId) + "|" + encodeURIComponent(record.displayName) + "|CLIP_RECORD|" + encodeURIComponent(JSON.stringify(record));
 }
 
 function cancelClipFavoriteDuplicateSave() {
@@ -2670,7 +2720,7 @@ function quickSaveSelectedClipsFromShortcut(skipRevisionUpdate, startAtIndex, fo
         app.settings.saveSetting("SceneKeeper Quick Save", "RefreshClipId", lastSavedClipId);
         app.settings.saveSetting("SceneKeeper Quick Save", "RefreshRevision", String(revision + 1));
     }
-    return "QUICKSAVE_DONE|" + savedCount + "|" + encodeURIComponent(folderName) + "|" + encodeURIComponent(failures.join(" | ")) + "|" + encodeURIComponent(lastSavedClipId);
+    return "QUICKSAVE_DONE|" + savedCount + "|" + encodeURIComponent(folderName) + "|" + encodeURIComponent(failures.join(" | ")) + "|" + encodeURIComponent(lastSavedClipId) + "|CLIP_RECORD|" + encodeURIComponent(JSON.stringify(lastClipFavoriteSavedRecord));
 }
 
 function quickSaveSelectedClipsToFolder(encodedFolderId, savePosition, saveScale, saveAudioState, startAtIndex) {
@@ -3210,7 +3260,22 @@ function prepareSceneKeeperTutorialExample(encodedSamplePath) {
     return "TUTORIAL_PREPARED|" + tutorialFolderId;
 }
 
-function insertClipFavoriteRecord(comp, record, placement) {
+function sceneKeeperGetSavedClipPositionV2(record, comp) {
+    var positionX = record.positionX === null || isNaN(record.positionX) ? comp.width / 2 : record.positionX;
+    var positionY = record.positionY === null || isNaN(record.positionY) ? comp.height / 2 : record.positionY;
+    var sourceWidth = Number(record.compWidth);
+    var sourceHeight = Number(record.compHeight);
+    if (record.positionX !== null && !isNaN(record.positionX)) {
+        var referenceWidth = !isNaN(sourceWidth) && sourceWidth > 0 ? sourceWidth : 1080;
+        positionX = Number(record.positionX) + (comp.width - referenceWidth) / 2;
+    }
+    if (record.positionY !== null && !isNaN(record.positionY) && !isNaN(sourceHeight) && sourceHeight > 0) {
+        positionY = Number(record.positionY) * comp.height / sourceHeight;
+    }
+    return [positionX, positionY];
+}
+
+function sceneKeeperInsertClipFavoriteRecordV2(comp, record, placement) {
     var duration = record.sourceOut - record.sourceIn;
     if (isNaN(duration) || duration <= 0) {
         return "ERROR: The saved clip is invalid.";
@@ -3275,8 +3340,9 @@ function insertClipFavoriteRecord(comp, record, placement) {
     if (duration <= 0) {
         return "ERROR: The saved clip's source range no longer matches the footage file.";
     }
-    var positionX = record.positionX === null || isNaN(record.positionX) ? comp.width / 2 : record.positionX;
-    var positionY = record.positionY === null || isNaN(record.positionY) ? comp.height / 2 : record.positionY;
+    var savedPosition = sceneKeeperGetSavedClipPositionV2(record, comp);
+    var positionX = savedPosition[0];
+    var positionY = savedPosition[1];
     var scaleX = record.scaleX === null || isNaN(record.scaleX) ? 100 : record.scaleX;
     var scaleY = record.scaleY === null || isNaN(record.scaleY) ? 100 : record.scaleY;
 
@@ -3329,7 +3395,7 @@ function insertClipFavoriteRecord(comp, record, placement) {
     return "Inserted clip: " + record.displayName + " (" + duration.toFixed(2) + "s).";
 }
 
-function insertClipFavorite(index) {
+function sceneKeeperInsertClipFavoriteV2(index) {
     var comp = getActiveComp();
     if (!comp) {
         return "ERROR: Select an active composition first.";
@@ -3339,10 +3405,14 @@ function insertClipFavorite(index) {
     if (isNaN(index) || index < 0 || index >= records.length) {
         return "ERROR: Select a clip first.";
     }
-    return insertClipFavoriteRecord(comp, records[index], { insertAboveSelectedLayer: true });
+    return sceneKeeperInsertClipFavoriteRecordV2(comp, records[index], { insertAboveSelectedLayer: true });
 }
 
-function insertClipFavoriteIntoSelectedPrecomp(index) {
+function insertClipFavorite(index) {
+    return sceneKeeperInsertClipFavoriteV2(index);
+}
+
+function sceneKeeperInsertClipFavoriteIntoSelectedPrecompV2(index) {
     var comp = getActiveComp();
     if (!comp) return "ERROR: Select the composition containing the precomp first.";
     var selectedLayers = comp.selectedLayers || [];
@@ -3357,9 +3427,13 @@ function insertClipFavoriteIntoSelectedPrecomp(index) {
     var record = records[index];
     var duration = Math.min(record.sourceOut - record.sourceIn, precomp.duration);
     if (!(duration > 0)) return "ERROR: The selected clip has no usable duration.";
-    var result = insertClipFavoriteRecord(precomp, record, { time: 0, duration: duration });
+    var result = sceneKeeperInsertClipFavoriteRecordV2(precomp, record, { time: 0, duration: duration });
     if (result.indexOf("Inserted clip:") === 0) return "Inserted into selected precomp: " + record.displayName + " (" + duration.toFixed(2) + "s).";
     return result;
+}
+
+function insertClipFavoriteIntoSelectedPrecomp(index) {
+    return sceneKeeperInsertClipFavoriteIntoSelectedPrecompV2(index);
 }
 
 function insertRandomClipFavoriteForSelectedFootage() {
@@ -3394,7 +3468,7 @@ function insertRandomClipFavoriteForSelectedFootage() {
     }
 
     var randomIndex = Math.floor(Math.random() * matchingRecords.length);
-    return insertClipFavoriteRecord(comp, matchingRecords[randomIndex]);
+    return sceneKeeperInsertClipFavoriteRecordV2(comp, matchingRecords[randomIndex]);
 }
 
 function chooseTwixtorPresetFile() {
@@ -3948,7 +4022,7 @@ function insertRandomClipsBetweenMarkers(encodedFolderId, createPrecomps, encode
                 duration: placement.duration,
                 joinUndoGroup: false
             };
-            var result = insertClipFavoriteRecord(comp, placement.record, insertOptions);
+            var result = sceneKeeperInsertClipFavoriteRecordV2(comp, placement.record, insertOptions);
             if (result.indexOf("Inserted clip:") === 0) {
                 insertedClipIds.push(encodeURIComponent(placement.record.clipId));
                 if (createPrecomps === true || createPrecomps === "true") {
@@ -4089,8 +4163,9 @@ function sceneClearPropertyKeyframes(property) {
 function sceneApplySavedReplacementProperties(layer, record, comp) {
     var transform = layer.property("ADBE Transform Group");
     if (!transform) return;
-    var positionX = record.positionX === null || isNaN(record.positionX) ? comp.width / 2 : record.positionX;
-    var positionY = record.positionY === null || isNaN(record.positionY) ? comp.height / 2 : record.positionY;
+    var savedPosition = sceneKeeperGetSavedClipPositionV2(record, comp);
+    var positionX = savedPosition[0];
+    var positionY = savedPosition[1];
     var scaleX = record.scaleX === null || isNaN(record.scaleX) ? 100 : record.scaleX;
     var scaleY = record.scaleY === null || isNaN(record.scaleY) ? 100 : record.scaleY;
     var position = transform.property("ADBE Position");
@@ -4855,7 +4930,10 @@ function replaceRandomMarkerClips(encodedFolderId, encodedSlots) {
             if (transform) {
                 var position = transform.property("ADBE Position");
                 var scale = transform.property("ADBE Scale");
-                if (position && position.numKeys === 0 && replacement.positionX !== null && replacement.positionY !== null) position.setValue([replacement.positionX, replacement.positionY]);
+                if (position && position.numKeys === 0 && replacement.positionX !== null && replacement.positionY !== null) {
+                    var replacementPosition = sceneKeeperGetSavedClipPositionV2(replacement, sourceComp || comp);
+                    position.setValue(replacementPosition);
+                }
                 if (scale && scale.numKeys === 0 && replacement.scaleX !== null && replacement.scaleY !== null) scale.setValue([replacement.scaleX, replacement.scaleY]);
             }
             contentLayer.name = sceneClipLayerName(replacement);

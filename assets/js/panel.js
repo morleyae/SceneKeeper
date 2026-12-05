@@ -248,7 +248,11 @@
     const cancelDeleteButton = document.getElementById("cancel-delete-button");
     const confirmDeleteButton = document.getElementById("confirm-delete-button");
     const importSuccessOkButton = document.getElementById("import-success-ok-button");
+    const explorerRestoreDialog = document.getElementById("explorer-restore-dialog");
+    const explorerRestoreSkipButton = document.getElementById("explorer-restore-skip");
+    const explorerRestoreConfirmButton = document.getElementById("explorer-restore-confirm");
     let favoriteRecords = [];
+    let clipUsageCounts = {};
     let libraryFolderHistory = [""];
     let libraryFolderHistoryIndex = 0;
     let guidedTourActive = false;
@@ -552,8 +556,8 @@
         clearTimeout(favoriteLoadNoticeTimer);
         favoriteLoadNoticeTimer = null;
       }
-      if (message === "BACKUP_RECENT") return;
-      const displayMessage = message === "BACKUP_SAVED" ? "Backup saved." : (message || "");
+      if (message === "BACKUP_RECENT" || message === "BACKUP_SAVED") return;
+      const displayMessage = message || "";
       result.textContent = "";
       result.className = "";
       if (displayMessage) showActionNotification(displayMessage, tone || "info");
@@ -1029,6 +1033,16 @@
     const CLIP_PREVIEW_FORMAT_STORAGE_KEY = "sceneKeeperClipPreviewFormat";
     const SAVE_CLIP_DEFAULTS_STORAGE_KEY = "sceneKeeperSaveClipDefaults";
     const WORKSPACES_STORAGE_KEY = "sceneKeeperWorkspaces";
+    const EXPLORER_RESTORE_STORAGE_KEY = "sceneKeeperExplorerRestore";
+    let pendingExplorerRestoreState = null;
+    try {
+      const parsedExplorerRestore = JSON.parse(window.localStorage.getItem(EXPLORER_RESTORE_STORAGE_KEY) || "null");
+      if (parsedExplorerRestore && Array.isArray(parsedExplorerRestore.tabs) && parsedExplorerRestore.tabs.length) {
+        pendingExplorerRestoreState = parsedExplorerRestore;
+      }
+    } catch (error) {
+      pendingExplorerRestoreState = null;
+    }
     let clipTrackingData = {};
     let clipSortMode = "footage";
     try {
@@ -1080,12 +1094,34 @@
       saveClipTrackingData();
     }
 
+    function refreshClipUsageCounts(onComplete) {
+      callAE("sceneKeeperGetClipFavoriteUsageV2()", "", (response) => {
+        const nextUsageCounts = {};
+        if (response && response !== "NO_CLIP_USAGE") {
+          String(response).split(/\r?\n/).filter(Boolean).forEach((line) => {
+            const fields = line.split("\t");
+            if (fields.length < 2) return;
+            try {
+              const clipId = decodeURIComponent(fields[0]);
+              const count = Number(fields[1]);
+              if (clipId && Number.isFinite(count) && count > 0) nextUsageCounts[clipId] = count;
+            } catch (error) {
+              // Ignore malformed usage entries.
+            }
+          });
+        }
+        clipUsageCounts = nextUsageCounts;
+        if (onComplete) onComplete();
+      });
+    }
+
     function insertFavoriteRecord(record, onSuccess) {
-      callAE(`insertClipFavorite(${record.storageIndex})`, "", (response) => {
+      callAE(`sceneKeeperInsertClipFavoriteV2(${record.storageIndex})`, "", (response) => {
         if (response && response.indexOf("ERROR:") === 0) {
           setResult(response.substring(6), "error");
           return;
         }
+        refreshClipUsageCounts(() => renderFavoriteClips());
         if (onSuccess) onSuccess(response);
       });
     }
@@ -1462,7 +1498,7 @@
         syncMissingFootageCount();
         if (changed) renderFavoriteClips();
         if (!missingFootageModal.hidden) renderMissingFootageList();
-        finishRequest();
+        refreshClipUsageCounts(finishRequest);
       }, (message) => {
         footageStatusRequestActive = false;
         pendingFootageStatusCallback = null;
@@ -2466,7 +2502,7 @@
         return;
       }
 
-      const isBackgroundLoad = /^(listClipFavorites|listClipFavoriteFootageStatus|listClipFolders|listClipTrash|getClipSettings|getSceneKeeperQuickSaveStatus|getRandomMarkerSkipSuggestions|getRandomMarkerNames|getSelectedRandomMarkerSlots|createSceneKeeperBackup)\(/.test(scriptCall);
+      const isBackgroundLoad = /^(listClipFavorites|listClipFavoriteFootageStatus|listClipFolders|listClipTrash|getClipSettings|getSceneKeeperQuickSaveStatus|getRandomMarkerSkipSuggestions|getRandomMarkerNames|getSelectedRandomMarkerSlots|sceneKeeperGetClipFavoriteUsageV2|createSceneKeeperBackup)\(/.test(scriptCall);
       if (!isBackgroundLoad) setResult("Working...", "");
       const libraryAction = /^(createClipFolder|moveClipFolder|renameClipFolder|renameClipFavoriteFootage|deleteClipFolder|deleteClipFavorites|assignClipFavoriteFolder|saveSelectedClipFavorite|quickSaveSelectedClipsToFolder|saveSelectedClipsToFolderOnce|confirmClipFavoriteDuplicateSave|cancelClipFavoriteDuplicateSave|renameClipFavorite|updateClipFavorite|reorderClipFavorites|reorderClipFolders|reorderClipLibraryItems|deleteClipFavorite|deleteClipFavoriteFootage|restoreClipTrashItem|relinkClipFavoriteFootage|importClipFavorites)\(/.test(scriptCall);
       const timelineAction = /^(insertClipFavorite|insertClipFavoriteIntoSelectedPrecomp|insertRandomClipFavoriteForSelectedFootage|insertRandomClipsBetweenMarkers|replaceRandomMarkerClips|replaceSelectedClipFromFolders|quickReplaceSelectedClip|prepareSelectedClipReplaceSlots|deleteRandomMarkerPrecomps)\(/.test(scriptCall);
@@ -2741,7 +2777,17 @@
       callAE(`renameClipFavorite(${target.storageIndex}, ${encodedName})`, "", (response) => {
         renameDialog.hidden = true;
         pendingRenameTarget = null;
-        refreshFavorites(false, response, target.storageIndex);
+        if (response && response.indexOf("ERROR:") === 0) {
+          setResult(response.substring(6), "error");
+          return;
+        }
+        target.displayName = name;
+        target.sourceName = name;
+        updateClipNameInRenderedList(target);
+        if (selectedFavoriteStorageIndex === target.storageIndex && !favoritePreview.hidden) {
+          favoritePreviewName.textContent = getClipDisplayName(target);
+        }
+        setResult(response || `Renamed clip to “${name}”.`, "success");
       });
     }
 
@@ -2958,7 +3004,10 @@
         formatThreeDecimalValue(clipEditScaleX.value) === formatThreeDecimalValue(record.scaleX) &&
         formatThreeDecimalValue(clipEditScaleY.value) === formatThreeDecimalValue(record.scaleY) &&
         clipEditAudioToggle.checked === (record.audioEnabled === true);
-      callAE(`updateClipFavorite(${record.storageIndex}, ${encodedValues.join(", ")})`, "", (response) => {
+      const editScript = nameOnlyChanged
+        ? `renameClipFavorite(${record.storageIndex}, ${JSON.stringify(encodeURIComponent(displayName))})`
+        : `updateClipFavorite(${record.storageIndex}, ${encodedValues.join(", ")})`;
+      callAE(editScript, "", (response) => {
         if (response.indexOf("ERROR:") === 0) {
           clipEditError.textContent = response;
           clipEditError.hidden = false;
@@ -3050,6 +3099,23 @@
       return explorerTabs.find((tab) => tab.id === activeExplorerTabId) || explorerTabs[0];
     }
 
+    function saveRecentExplorerState() {
+      try {
+        window.localStorage.setItem(EXPLORER_RESTORE_STORAGE_KEY, JSON.stringify({
+          tabs: explorerTabs.map((tab) => ({
+            folderId: tab.folderId || "",
+            sourcePath: tab.sourcePath || "",
+            search: tab.search || "",
+            selectedFavoriteStorageIndex: tab.selectedFavoriteStorageIndex,
+            selectedLibraryItemKey: tab.selectedLibraryItemKey || ""
+          })),
+          activeTabIndex: Math.max(0, explorerTabs.findIndex((tab) => tab.id === activeExplorerTabId))
+        }));
+      } catch (error) {
+        // Keep the explorer usable when local storage is unavailable.
+      }
+    }
+
     function syncActiveExplorerTab() {
       const tab = getActiveExplorerTab();
       if (!tab) return;
@@ -3058,6 +3124,7 @@
       tab.search = librarySearch.value;
       tab.selectedFavoriteStorageIndex = selectedFavoriteStorageIndex;
       tab.selectedLibraryItemKey = selectedLibraryItemKey;
+      saveRecentExplorerState();
     }
 
     function isExplorerTabDrag(event) {
@@ -3074,6 +3141,47 @@
       selectedLibraryItemKey = tab.selectedLibraryItemKey || "";
       favoriteResultsMode = selectedFootagePath ? "clips" : "footage";
       syncSearchClearButtons();
+    }
+
+    function showExplorerRestoreDialog() {
+      if (!pendingExplorerRestoreState || explorerRestoreDialog.hidden === false) return;
+      const meaningfulTabs = pendingExplorerRestoreState.tabs.filter((tab) =>
+        !tab.folderId || favoriteFolders.some((folder) => folder.id === tab.folderId));
+      if (meaningfulTabs.length <= 1 && !meaningfulTabs.some((tab) => tab.folderId || tab.search || tab.sourcePath)) {
+        pendingExplorerRestoreState = null;
+        return;
+      }
+
+      explorerRestoreDialog.hidden = false;
+      requestAnimationFrame(() => explorerRestoreDialog.classList.add("is-visible"));
+    }
+
+    function restorePendingExplorerState() {
+      const snapshot = pendingExplorerRestoreState;
+      pendingExplorerRestoreState = null;
+      if (!snapshot) return;
+      const restoredTabs = snapshot.tabs.map((tab, index) => {
+        const folderId = tab.folderId && favoriteFolders.some((folder) => folder.id === tab.folderId)
+          ? tab.folderId
+          : "";
+        return {
+          id: `restored-explorer-tab-${Date.now().toString(36)}-${index}`,
+          sourcePath: folderId ? "" : (tab.sourcePath || ""),
+          folderId,
+          search: tab.search || "",
+          selectedFavoriteStorageIndex: tab.selectedFavoriteStorageIndex,
+          selectedLibraryItemKey: tab.selectedLibraryItemKey || ""
+        };
+      });
+      if (!restoredTabs.length) return;
+      explorerTabs = restoredTabs;
+      const activeIndex = Math.min(Math.max(Number(snapshot.activeTabIndex) || 0, 0), explorerTabs.length - 1);
+      activeExplorerTabId = explorerTabs[activeIndex].id;
+      nextExplorerTabNumber = explorerTabs.length + 1;
+      selectedLibraryKeys.clear();
+      restoreExplorerTab(explorerTabs[activeIndex]);
+      renderFavoriteClips();
+      saveRecentExplorerState();
     }
 
     function refreshWorkspaceOptions(selectedId) {
@@ -3427,6 +3535,27 @@
     }
 
     newLibraryTabButton.addEventListener("click", createExplorerTab);
+
+    function hideExplorerRestoreDialog() {
+      explorerRestoreDialog.classList.remove("is-visible");
+      window.setTimeout(() => {
+        explorerRestoreDialog.hidden = true;
+      }, 220);
+    }
+
+    explorerRestoreSkipButton.addEventListener("click", () => {
+      pendingExplorerRestoreState = null;
+      hideExplorerRestoreDialog();
+    });
+
+    explorerRestoreConfirmButton.addEventListener("click", () => {
+      restorePendingExplorerState();
+      hideExplorerRestoreDialog();
+      requestAnimationFrame(() => {
+        const activeItem = libraryTabs.querySelector(`[role="tab"][aria-selected="true"]`);
+        if (activeItem) activeItem.focus();
+      });
+    });
 
     function syncLibraryNavButtons() {
       if (!libraryNavBackButton || !libraryNavForwardButton) return;
@@ -3795,6 +3924,10 @@
       let resultItemContainer = favoriteList;
       renderExplorerTabs();
       renderLibraryBreadcrumb();
+      const existingResultItems = new Map();
+      favoriteList.querySelectorAll(".favorite-result-item[data-result-key]").forEach((item) => {
+        existingResultItems.set(item.dataset.resultKey, item);
+      });
       favoriteList.innerHTML = "";
       function showEmptyResults(message) {
         const empty = document.createElement("p");
@@ -3855,7 +3988,7 @@
           actions.push(
             { label: "Edit Clip", run: () => openClipEditDialog(entry.clip) },
             { label: "Add to selected precomp", run: () => {
-              callAE(`insertClipFavoriteIntoSelectedPrecomp(${entry.clip.storageIndex})`, "", (response) => {
+              callAE(`sceneKeeperInsertClipFavoriteIntoSelectedPrecompV2(${entry.clip.storageIndex})`, "", (response) => {
                 if (response && String(response).indexOf("ERROR:") === 0) {
                   setResult(String(response).substring(6), "error");
                   return;
@@ -3915,7 +4048,9 @@
       }
 
       function createResultButton(entry) {
-        const item = document.createElement("div");
+        const reusableItem = existingResultItems.get(entry.key);
+        const item = reusableItem || document.createElement("div");
+        item.replaceChildren();
         item.className = "favorite-result-item";
         item.setAttribute("role", "listitem");
         if (entry.type === "folder") item.dataset.folderId = entry.folder.id;
@@ -4051,6 +4186,14 @@
             }
           }
           button.appendChild(thumbnail);
+          const usageCount = clipUsageCounts[String(entry.clip.clipId || "")] || 0;
+          if (usageCount > 0) {
+            const usageBadge = document.createElement("span");
+            usageBadge.className = "clip-used-badge";
+            usageBadge.setAttribute("aria-label", "Used in this project");
+            usageBadge.dataset.tooltip = "Used in this project";
+            button.appendChild(usageBadge);
+          }
           if (thumbnailControls) {
             button.addEventListener("pointerenter", thumbnailControls.enter);
             button.addEventListener("pointerleave", thumbnailControls.leave);
@@ -4379,16 +4522,107 @@
       updateFavoriteSelection();
     }
 
-    function scrollSelectedFavoriteIntoView() {
+    function getDeletedClipAnchorStorageIndex(indices) {
+      const currentIndexSet = new Set((indices instanceof Array ? indices : [indices]).map((index) => Number(index)));
+      const remaining = favoriteRecords.filter((record) => !currentIndexSet.has(Number(record.storageIndex)));
+      if (!remaining.length) return null;
+
+      const deletedPositions = favoriteRecords
+        .map((record, position) => ({ record, position }))
+        .filter((entry) => currentIndexSet.has(Number(entry.record.storageIndex)));
+      if (!deletedPositions.length) return remaining[0].storageIndex;
+
+      const deletedPosition = deletedPositions[0].position;
+      const remainingAtOrAfter = remaining.find((record) => favoriteRecords.indexOf(record) >= deletedPosition);
+      return (remainingAtOrAfter || remaining[remaining.length - 1]).storageIndex;
+    }
+
+    let activeSmoothLibraryScroll = null;
+
+    function easeInOutCubic(progress) {
+      return progress < 0.5
+        ? 4 * progress * progress * progress
+        : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+    }
+
+    function smoothLibraryScrollTo(targetTop, duration = 480) {
+      if (activeSmoothLibraryScroll !== null) {
+        cancelAnimationFrame(activeSmoothLibraryScroll);
+        activeSmoothLibraryScroll = null;
+      }
+      const startTop = favoriteList.scrollTop;
+      const distance = targetTop - startTop;
+      if (Math.abs(distance) < 1) return;
+      const maxTop = Math.max(0, favoriteList.scrollHeight - favoriteList.clientHeight);
+      const finalTop = Math.max(0, Math.min(maxTop, targetTop));
+      const finalDistance = finalTop - startTop;
+      if (Math.abs(finalDistance) < 1) return;
+      const startedAt = performance.now();
+
+      function step(now) {
+        const elapsed = Math.min(1, (now - startedAt) / duration);
+        const eased = easeInOutCubic(elapsed);
+        favoriteList.scrollTop = startTop + finalDistance * eased;
+        if (elapsed < 1) {
+          activeSmoothLibraryScroll = requestAnimationFrame(step);
+        } else {
+          favoriteList.scrollTop = finalTop;
+          activeSmoothLibraryScroll = null;
+        }
+      }
+
+      activeSmoothLibraryScroll = requestAnimationFrame(step);
+    }
+
+    function scrollSelectedFavoriteIntoView(center = false) {
       if (selectedFavoriteStorageIndex === null || selectedFavoriteStorageIndex === undefined) return;
       const selectedButton = favoriteList.querySelector(`[data-storage-index="${selectedFavoriteStorageIndex}"]`);
       if (!selectedButton) return;
       const listBounds = favoriteList.getBoundingClientRect();
       const buttonBounds = selectedButton.getBoundingClientRect();
-      if (buttonBounds.top < listBounds.top) {
-        favoriteList.scrollTop -= listBounds.top - buttonBounds.top;
+      let targetTop = favoriteList.scrollTop;
+
+      if (center) {
+        targetTop += buttonBounds.top + buttonBounds.height / 2 - (listBounds.top + listBounds.height / 2);
+      } else if (buttonBounds.top < listBounds.top) {
+        targetTop -= listBounds.top - buttonBounds.top;
       } else if (buttonBounds.bottom > listBounds.bottom) {
-        favoriteList.scrollTop += buttonBounds.bottom - listBounds.bottom;
+        const actionDock = document.querySelector(".clip-action-dock");
+        const dockBounds = actionDock ? actionDock.getBoundingClientRect() : null;
+        const bottomClearance = dockBounds
+          ? Math.max(18, dockBounds.height + 18)
+          : 18;
+        const visibleBottom = listBounds.bottom;
+        targetTop += Math.max(0, buttonBounds.bottom + bottomClearance - visibleBottom);
+      }
+
+      smoothLibraryScrollTo(targetTop, 520);
+    }
+
+    function scheduleSelectedFavoriteScroll(center = false) {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => scrollSelectedFavoriteIntoView(center));
+      });
+    }
+
+    function captureLibraryMotionSnapshot() {
+      const rects = new Map();
+      const order = [];
+      favoriteList.querySelectorAll(".favorite-result-item[data-result-key]").forEach((item) => {
+        order.push(item.dataset.resultKey);
+        rects.set(item.dataset.resultKey, item.getBoundingClientRect());
+      });
+      return { rects, order, scrollTop: favoriteList.scrollTop };
+    }
+
+    function applyLibraryRenderMotion(snapshot, centerSelected = false, preserveScroll = false) {
+      if (!snapshot) return;
+      if (preserveScroll) {
+        favoriteList.scrollTop = snapshot.scrollTop;
+      }
+
+      if (centerSelected) {
+        scrollSelectedFavoriteIntoView(false);
       }
     }
 
@@ -4414,15 +4648,15 @@
       if (!item) return;
       const listBounds = favoriteList.getBoundingClientRect();
       const itemBounds = item.getBoundingClientRect();
+      let targetTop = favoriteList.scrollTop;
       if (center) {
-        favoriteList.scrollTop += itemBounds.top + itemBounds.height / 2 - (listBounds.top + listBounds.height / 2);
-        return;
-      }
-      if (itemBounds.top < listBounds.top) {
-        favoriteList.scrollTop -= listBounds.top - itemBounds.top;
+        targetTop += itemBounds.top + itemBounds.height / 2 - (listBounds.top + listBounds.height / 2);
+      } else if (itemBounds.top < listBounds.top) {
+        targetTop -= listBounds.top - itemBounds.top;
       } else if (itemBounds.bottom > listBounds.bottom) {
-        favoriteList.scrollTop += itemBounds.bottom - listBounds.bottom;
+        targetTop += itemBounds.bottom - listBounds.bottom;
       }
+      smoothLibraryScrollTo(targetTop, 520);
     }
 
     function scrollSaveClipFolderIntoView(folderId) {
@@ -4431,11 +4665,25 @@
       if (!item) return;
       const listBounds = saveClipFolderList.getBoundingClientRect();
       const itemBounds = item.getBoundingClientRect();
+      let targetTop = saveClipFolderList.scrollTop;
       if (itemBounds.top < listBounds.top) {
-        saveClipFolderList.scrollTop -= listBounds.top - itemBounds.top;
+        targetTop -= listBounds.top - itemBounds.top;
       } else if (itemBounds.bottom > listBounds.bottom) {
-        saveClipFolderList.scrollTop += itemBounds.bottom - listBounds.bottom;
+        targetTop += itemBounds.bottom - listBounds.bottom;
       }
+
+      const startTop = saveClipFolderList.scrollTop;
+      const distance = targetTop - startTop;
+      if (Math.abs(distance) < 1) return;
+      const startedAt = performance.now();
+      function step(now) {
+        const elapsed = Math.min(1, (now - startedAt) / 520);
+        const eased = easeInOutCubic(elapsed);
+        saveClipFolderList.scrollTop = startTop + distance * eased;
+        if (elapsed < 1) requestAnimationFrame(step);
+        else saveClipFolderList.scrollTop = targetTop;
+      }
+      requestAnimationFrame(step);
     }
 
     function updateFavoriteSelection() {
@@ -5136,6 +5384,7 @@
     }
 
     function refreshFavorites(selectNewest, statusMessage, selectStorageIndex, onComplete, silent, selectClipId, selectOnly = false, onError) {
+      const libraryMotionSnapshot = captureLibraryMotionSnapshot();
       favoriteListLoadCount++;
       clipLibraryLoading.hidden = false;
       favoriteList.setAttribute("aria-busy", "true");
@@ -5143,9 +5392,9 @@
         favoriteListLoadCount = Math.max(0, favoriteListLoadCount - 1);
         clipLibraryLoading.hidden = favoriteListLoadCount === 0;
         favoriteList.setAttribute("aria-busy", String(favoriteListLoadCount > 0));
-        favoriteRecords = [];
-        favoriteList.innerHTML = "";
         if (response === "NO_FAVORITES" || !response) {
+          favoriteRecords = [];
+          favoriteList.innerHTML = "";
           syncMissingFootageCount();
           favoriteResultsMode = "footage";
           selectedFootagePath = "";
@@ -5153,6 +5402,7 @@
           selectedFavoriteStorageIndex = null;
           selectedLibraryItemKey = "";
           renderFavoriteClips();
+          applyLibraryRenderMotion(libraryMotionSnapshot, false, false);
           if (!clipReorderModal.hidden) renderCollectionReorderList();
           updateFavoriteSelection();
           const statusTone = statusMessage &&
@@ -5165,12 +5415,13 @@
           return;
         }
 
+        const nextFavoriteRecords = [];
         response.split(/\r?\n/).filter(Boolean).forEach((line) => {
           const fields = line.split("\t");
           if (fields.length !== 4 && fields.length !== 7 && fields.length !== 9 && fields.length !== 10 && fields.length !== 11 && fields.length !== 12 && fields.length !== 13 && fields.length !== 14 && fields.length !== 15 && fields.length !== 16 && fields.length !== 17 && fields.length !== 18 && fields.length !== 19) return;
           try {
             const legacy = fields.length === 4;
-            favoriteRecords.push({
+            nextFavoriteRecords.push({
               storageIndex: favoriteRecords.length,
               displayName: decodeURIComponent(legacy ? fields[0] : fields[0]),
               sourceName: decodeURIComponent(legacy ? fields[0] : fields[1]),
@@ -5209,6 +5460,8 @@
           }
         });
 
+        favoriteRecords = nextFavoriteRecords;
+        favoriteRecords.forEach((record, index) => { record.storageIndex = index; });
         initializeClipTrackingData();
         const newestRecord = selectNewest ? favoriteRecords[favoriteRecords.length - 1] : null;
         const selectedRecord = selectClipId
@@ -5233,9 +5486,13 @@
           favoriteResultsMode = "footage";
         }
         syncMissingFootageCount();
-        renderFavoriteClips();
+        refreshClipUsageCounts(() => {
+          const savedScrollTop = favoriteList.scrollTop;
+          renderFavoriteClips();
+          favoriteList.scrollTop = savedScrollTop;
+          applyLibraryRenderMotion(libraryMotionSnapshot, Boolean(selectNewest || selectClipId), false);
+        });
         if (!clipReorderModal.hidden) renderCollectionReorderList();
-        requestAnimationFrame(() => scrollSelectedFavoriteIntoView());
         if (onComplete) onComplete();
         const statusTone = statusMessage &&
           (statusMessage.indexOf("ERROR:") === 0 ||
@@ -5251,10 +5508,6 @@
           return;
         }
         if (isInitialLoad) return;
-        favoriteLoadNoticeTimer = setTimeout(() => {
-          favoriteLoadNoticeTimer = null;
-          setResult(`${favoriteRecords.length} clip(s) loaded.`, statusTone);
-        }, 2000);
       }, (message) => {
         favoriteListLoadCount = Math.max(0, favoriteListLoadCount - 1);
         clipLibraryLoading.hidden = favoriteListLoadCount === 0;
@@ -5428,6 +5681,65 @@
       });
     }
 
+    function insertOptimisticSavedClip(record, successMessage) {
+      if (!record || typeof record !== "object") return false;
+      const clipRecord = {
+        storageIndex: favoriteRecords.length,
+        displayName: record.displayName || "Saved clip",
+        sourceName: record.sourceName || "",
+        sourcePath: record.sourcePath || "",
+        sourceIn: Number(record.sourceIn) || 0,
+        sourceOut: Number(record.sourceOut) || 0,
+        positionX: record.positionX,
+        positionY: record.positionY,
+        scaleX: record.scaleX,
+        scaleY: record.scaleY,
+        folderId: record.folderId || selectedFolderId,
+        audioEnabled: record.audioEnabled,
+        compWidth: record.compWidth,
+        compHeight: record.compHeight,
+        clipId: record.clipId || "",
+        sourceWidth: record.sourceWidth,
+        sourceHeight: record.sourceHeight,
+        footageMetadata: record.footageMetadata || null,
+        sortOrder: null,
+        sourceMissing: false
+      };
+      const existingIndex = clipRecord.clipId
+        ? favoriteRecords.findIndex((item) => item.clipId === clipRecord.clipId)
+        : -1;
+      if (existingIndex >= 0) {
+        clipRecord.storageIndex = favoriteRecords[existingIndex].storageIndex;
+        favoriteRecords[existingIndex] = clipRecord;
+      } else {
+        favoriteRecords.push(clipRecord);
+        favoriteRecords.forEach((item, index) => { item.storageIndex = index; });
+      }
+      selectedFolderId = clipRecord.folderId;
+      selectedFavoriteStorageIndex = clipRecord.storageIndex;
+      selectedLibraryItemKey = `clip:${clipRecord.storageIndex}`;
+      selectedLibraryKeys = new Set([selectedLibraryItemKey]);
+      favoriteResultsMode = "clips";
+      syncActiveExplorerTab();
+      renderFavoriteClips();
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => scrollSelectedFavoriteIntoView(false));
+      });
+      if (successMessage) setResult(successMessage, "success");
+      return true;
+    }
+
+    function parseClipRecordResponse(response) {
+      const marker = "|CLIP_RECORD|";
+      const markerIndex = String(response || "").indexOf(marker);
+      if (markerIndex < 0) return null;
+      try {
+        return JSON.parse(decodeURIComponent(String(response).substring(markerIndex + marker.length)));
+      } catch (error) {
+        return null;
+      }
+    }
+
     function saveClipToFolder(folderId) {
       const destinationFolderId = folderId || "";
       if (!destinationFolderId) {
@@ -5466,13 +5778,16 @@
           return;
         }
         expandedSaveClipFolderIds.clear();
-        refreshFavorites(true, response, undefined, () => {
-          if (isGuidedTutorialSave && guidedTourActive) {
-            guidedTourBusy = false;
-            guidedTourSampleStorageIndex = selectedFavoriteStorageIndex;
-            setGuidedTourStep("preview");
-          }
-        }, false, undefined, true);
+        const savedRecord = parseClipRecordResponse(response);
+        if (!insertOptimisticSavedClip(savedRecord, "Clip saved.")) {
+          setResult("Clip saved.", "success");
+          return;
+        }
+        if (isGuidedTutorialSave && guidedTourActive) {
+          guidedTourBusy = false;
+          guidedTourSampleStorageIndex = selectedFavoriteStorageIndex;
+          setGuidedTourStep("preview");
+        }
       }, (message) => {
         if (isGuidedTutorialSave) {
           guidedTourBusy = false;
@@ -5570,26 +5885,36 @@
           const folderName = decodeQuickSaveField(fields[2]);
           const failures = decodeQuickSaveField(fields[3]);
           const clipId = decodeQuickSaveField(fields[4]) || batch.lastSavedClipId || "";
+          const savedRecordMarker = fields.indexOf("CLIP_RECORD");
+          if (savedRecordMarker >= 0) {
+            try {
+              const savedRecord = JSON.parse(decodeURIComponent(fields[savedRecordMarker + 1] || ""));
+              insertOptimisticSavedClip(savedRecord, "");
+            } catch (error) {
+              // The host save remains successful even if local record enrichment fails.
+            }
+          }
           if (clipId) batch.lastSavedClipId = clipId;
           if (failures) batch.failures.push(failures);
           pendingQuickSaveBatch = null;
-          refreshFavorites(!clipId, "", undefined, () => {
-            if (batch.oneTimeFolder) {
-              focusSavedClipInFolder(batch.folderId, clipId);
+          refreshFavoriteFolders();
+          if (batch.oneTimeFolder) {
+            selectedFolderId = batch.folderId;
+            favoriteResultsMode = "clips";
+            syncActiveExplorerTab();
+          }
+          const success = `Saved ${batch.savedCount} clip${batch.savedCount === 1 ? "" : "s"}${folderName ? ` to ${folderName}` : ""}.`;
+          const notices = batch.failures.slice();
+          setResult(notices.length ? `${success} ${notices.join(" ")}` : success, notices.length ? "warning" : "success");
+          if (guidedTourActive && guidedTourStep === "saving") {
+            guidedTourBusy = false;
+            if (batch.savedCount > 0) {
+              guidedTourSampleStorageIndex = selectedFavoriteStorageIndex;
+              setGuidedTourStep("preview");
+            } else {
+              setGuidedTourStep("saveAction");
             }
-            const success = `Saved ${batch.savedCount} clip${batch.savedCount === 1 ? "" : "s"}${folderName ? ` to ${folderName}` : ""}.`;
-            const notices = batch.failures.slice();
-            setResult(notices.length ? `${success} ${notices.join(" ")}` : success, notices.length ? "warning" : "success");
-            if (guidedTourActive && guidedTourStep === "saving") {
-              guidedTourBusy = false;
-              if (batch.savedCount > 0) {
-                guidedTourSampleStorageIndex = selectedFavoriteStorageIndex;
-                setGuidedTourStep("preview");
-              } else {
-                setGuidedTourStep("saveAction");
-              }
-            }
-          }, true, clipId, true);
+          }
         },
         (message) => {
           quickSaveSelectedClipsButton.disabled = false;
@@ -5754,7 +6079,12 @@
         }
         const clipId = decodeQuickSaveField(fields[1]);
         expandedSaveClipFolderIds.clear();
-        refreshFavorites(true, `Saved duplicate clip: ${decodeQuickSaveField(fields[2])}`, undefined, undefined, false, clipId, true);
+        const savedRecord = parseClipRecordResponse(response);
+        if (savedRecord) {
+          insertOptimisticSavedClip(savedRecord, `Saved duplicate clip: ${decodeQuickSaveField(fields[2])}`);
+        } else {
+          refreshFavorites(true, `Saved duplicate clip: ${decodeQuickSaveField(fields[2])}`, undefined, undefined, false, clipId, true);
+        }
       }, (message) => {
         if (pending.type === "batch") {
           if (saveAnyway) pending.batch.failures.push(message);
@@ -7619,30 +7949,54 @@
       }
       if (pendingDeleteIndices && pendingDeleteIndices.length) {
         const indicesToDelete = pendingDeleteIndices.slice();
-        const folderIdToRestore = selectedFolderId;
+        const indexSet = new Set(indicesToDelete.map((index) => Number(index)));
+        const savedScrollTop = favoriteList.scrollTop;
         const encodedIndices = JSON.stringify(encodeURIComponent(JSON.stringify(indicesToDelete)));
         hideDeleteConfirmation();
+
+        indicesToDelete.forEach((index) => {
+          favoriteList.querySelectorAll(".favorite-result-item[data-result-key]").forEach((item) => {
+            const button = item.querySelector(`[data-storage-index="${index}"]`);
+            if (button) item.remove();
+          });
+        });
+        favoriteRecords = favoriteRecords.filter((record) => !indexSet.has(Number(record.storageIndex)));
+        favoriteRecords.forEach((record, index) => { record.storageIndex = index; });
+        favoriteList.scrollTop = savedScrollTop;
+        selectedLibraryKeys.clear();
+        selectedFavoriteStorageIndex = null;
+        selectedLibraryItemKey = "";
+
         callAE(`deleteClipFavorites(${encodedIndices})`, "", (response) => {
-          selectedFolderId = folderIdToRestore;
-          selectedLibraryKeys.clear();
-          selectedFavoriteStorageIndex = null;
-          selectedLibraryItemKey = "";
-          refreshFavorites(false, response);
+          setResult(response || `${indicesToDelete.length} clips deleted.`, "success");
+          refreshFavoriteFolders();
         });
         return;
       }
       if (pendingDeleteIndex === null) return;
       const indexToDelete = pendingDeleteIndex;
-      const folderIdToRestore = selectedFolderId;
+      const savedScrollTop = favoriteList.scrollTop;
       hideDeleteConfirmation();
+
+      favoriteList.querySelectorAll(".favorite-result-item[data-result-key]").forEach((item) => {
+        const button = item.querySelector(`[data-storage-index="${indexToDelete}"]`);
+        if (button) item.remove();
+      });
+      favoriteRecords = favoriteRecords.filter((record) => Number(record.storageIndex) !== Number(indexToDelete));
+      favoriteRecords.forEach((record, index) => { record.storageIndex = index; });
+      favoriteList.scrollTop = savedScrollTop;
+      selectedLibraryKeys.clear();
+      selectedFavoriteStorageIndex = null;
+      selectedLibraryItemKey = "";
+
       callAE(`deleteClipFavorite(${indexToDelete})`, "", (response) => {
-        selectedFolderId = folderIdToRestore;
-        refreshFavorites(false, response);
+        setResult(response || "Clip deleted.", "success");
+        refreshFavoriteFolders();
       });
     });
 
     refreshFavorites(false);
-    refreshFavoriteFolders();
+    refreshFavoriteFolders(showExplorerRestoreDialog);
     callAE("createSceneKeeperBackup(true)", "");
     window.setInterval(() => {
       callAE("createSceneKeeperBackup()", "");
