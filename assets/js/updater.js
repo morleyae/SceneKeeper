@@ -71,7 +71,12 @@
     "1.0.63": ["License activation now retries through macOS system curl when the embedded CEP HTTPS connection cannot reach the license server."],
     "1.0.64": ["Fixed Continue without update so it immediately closes the update overlay and lets you keep working."],
     "1.0.65": ["SceneKeeper no longer shows a blocking update popup when the update server cannot be reached at startup."],
-    "1.0.66": ["License activation now uses a direct macOS curl fallback and shows clearer network errors."]
+    "1.0.66": ["License activation now uses a direct macOS curl fallback and shows clearer network errors."],
+    "1.0.71": [
+      "Relinking moved footage now reconnects all saved clips to the newly selected file, even when the old source is missing from the project.",
+      "The reveal-footage message now displays spaces correctly in filenames.",
+      "Restoring previously opened folders and tabs uses a modal prompt and is offered only when reopening SceneKeeper within 30 minutes."
+    ]
   };
   const whatsNewDialog = document.getElementById("scene-keeper-whats-new");
   const whatsNewTitle = document.getElementById("scene-keeper-whats-new-title");

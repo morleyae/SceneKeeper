@@ -2252,51 +2252,26 @@ function relinkClipFavoriteFootage(index) {
             maxSourceOut = records[i].sourceOut;
         }
     }
-    var sourceItem = null;
-    for (var projectIndex = 1; projectIndex <= app.project.numItems; projectIndex++) {
-        var projectItem = app.project.item(projectIndex);
-        if (!(projectItem instanceof FootageItem) || !(projectItem.mainSource instanceof FileSource)) {
-            continue;
-        }
-        try {
-            if (projectItem.mainSource.file.fsName === oldPath) {
-                sourceItem = projectItem;
-                break;
-            }
-        } catch (e) {
-            // Continue searching for the original project footage.
-        }
-    }
-    if (!sourceItem) {
-        return "ERROR: Could not find the original footage in the project.";
-    }
-
     var footageCheck = null;
     try {
         footageCheck = app.project.importFile(new ImportOptions(selectedFile));
     } catch (e) {
         return "ERROR: Could not read the selected footage: " + e.toString();
     }
-    if (!footageCheck || maxSourceOut - footageCheck.duration > FOOTAGE_END_TOLERANCE) {
-        if (footageCheck) {
-            footageCheck.remove();
-        }
+    if (!footageCheck) {
+        return "ERROR: Could not read the selected footage.";
+    }
+    if (maxSourceOut - footageCheck.duration > FOOTAGE_END_TOLERANCE) {
+        footageCheck.remove();
         return "ERROR: The selected footage is shorter than one or more saved clips.";
     }
     footageCheck.remove();
-
-    try {
-        sourceItem.replace(selectedFile);
-        sourceItem.name = selectedFile.name;
-    } catch (e) {
-        return "ERROR: Could not replace the project footage: " + e.toString();
-    }
 
     replaceFavoriteSourcePath(records, oldPath, selectedFile.fsName, selectedFile.name);
     if (!writeClipFavoriteRecords(records) || !replaceClipFolderSourcePath(oldPath, selectedFile.fsName)) {
         return "ERROR: Could not save the relinked footage path.";
     }
-    return "Replaced project footage " + sourceName + " with " + selectedFile.name + ".";
+    return "Relinked saved clips for " + sourceName + " to " + selectedFile.name + ".";
 }
 
 function revealClipFavoriteFootage(index) {
@@ -2310,18 +2285,19 @@ function revealClipFavoriteFootage(index) {
     if (!sourceFile.exists) {
         return "ERROR: Footage file not found: " + records[index].sourcePath;
     }
+    var displayName = sourceFile.name.replace(/%20/g, " ");
 
     try {
         if ($.os.toLowerCase().indexOf("windows") >= 0) {
             var windowsPath = sourceFile.fsName.replace(/"/g, "");
             var windowsCommand = 'explorer.exe /select,"' + windowsPath + '"';
             system.callSystem(windowsCommand);
-            return "Revealed footage in Explorer: " + sourceFile.name;
+            return "Revealed footage in Explorer: " + displayName;
         }
 
         var macPath = sourceFile.fsName.replace(/'/g, "'\\''");
         system.callSystem("open -R '" + macPath + "'");
-        return "Revealed footage in Finder: " + sourceFile.name;
+        return "Revealed footage in Finder: " + displayName;
     } catch (e) {
         return "ERROR: Could not reveal the footage in the file browser: " + e.toString();
     }

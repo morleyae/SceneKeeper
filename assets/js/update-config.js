@@ -1,4 +1,4 @@
 window.SceneKeeperUpdateConfig = {
-  currentVersion: "1.0.70",
+  currentVersion: "1.0.71",
   repository: "morleyae/SceneKeeper"
 };

@@ -1034,14 +1034,27 @@
     const SAVE_CLIP_DEFAULTS_STORAGE_KEY = "sceneKeeperSaveClipDefaults";
     const WORKSPACES_STORAGE_KEY = "sceneKeeperWorkspaces";
     const EXPLORER_RESTORE_STORAGE_KEY = "sceneKeeperExplorerRestore";
+    const EXPLORER_RESTORE_LAST_OPENED_KEY = "sceneKeeperExplorerLastOpenedAt";
+    const EXPLORER_RESTORE_MAX_AGE_MS = 30 * 60 * 1000;
     let pendingExplorerRestoreState = null;
+    let explorerRestoreIsRecent = false;
     try {
-      const parsedExplorerRestore = JSON.parse(window.localStorage.getItem(EXPLORER_RESTORE_STORAGE_KEY) || "null");
-      if (parsedExplorerRestore && Array.isArray(parsedExplorerRestore.tabs) && parsedExplorerRestore.tabs.length) {
-        pendingExplorerRestoreState = parsedExplorerRestore;
+      const now = Date.now();
+      const lastOpenedAt = Number(window.localStorage.getItem(EXPLORER_RESTORE_LAST_OPENED_KEY));
+      explorerRestoreIsRecent = Number.isFinite(lastOpenedAt) &&
+        lastOpenedAt > 0 &&
+        now >= lastOpenedAt &&
+        now - lastOpenedAt <= EXPLORER_RESTORE_MAX_AGE_MS;
+      window.localStorage.setItem(EXPLORER_RESTORE_LAST_OPENED_KEY, String(now));
+      if (explorerRestoreIsRecent) {
+        const parsedExplorerRestore = JSON.parse(window.localStorage.getItem(EXPLORER_RESTORE_STORAGE_KEY) || "null");
+        if (parsedExplorerRestore && Array.isArray(parsedExplorerRestore.tabs) && parsedExplorerRestore.tabs.length) {
+          pendingExplorerRestoreState = parsedExplorerRestore;
+        }
       }
     } catch (error) {
       pendingExplorerRestoreState = null;
+      explorerRestoreIsRecent = false;
     }
     let clipTrackingData = {};
     let clipSortMode = "footage";
@@ -3144,7 +3157,7 @@
     }
 
     function showExplorerRestoreDialog() {
-      if (!pendingExplorerRestoreState || explorerRestoreDialog.hidden === false) return;
+      if (!explorerRestoreIsRecent || !pendingExplorerRestoreState || explorerRestoreDialog.hidden === false) return;
       const meaningfulTabs = pendingExplorerRestoreState.tabs.filter((tab) =>
         !tab.folderId || favoriteFolders.some((folder) => folder.id === tab.folderId));
       if (meaningfulTabs.length <= 1 && !meaningfulTabs.some((tab) => tab.folderId || tab.search || tab.sourcePath)) {
@@ -3153,7 +3166,7 @@
       }
 
       explorerRestoreDialog.hidden = false;
-      requestAnimationFrame(() => explorerRestoreDialog.classList.add("is-visible"));
+      explorerRestoreSkipButton.focus();
     }
 
     function restorePendingExplorerState() {
@@ -3537,10 +3550,7 @@
     newLibraryTabButton.addEventListener("click", createExplorerTab);
 
     function hideExplorerRestoreDialog() {
-      explorerRestoreDialog.classList.remove("is-visible");
-      window.setTimeout(() => {
-        explorerRestoreDialog.hidden = true;
-      }, 220);
+      explorerRestoreDialog.hidden = true;
     }
 
     explorerRestoreSkipButton.addEventListener("click", () => {
