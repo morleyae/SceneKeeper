@@ -2590,48 +2590,16 @@ function cancelClipFavoriteDuplicateSave() {
     return "DUPLICATE_CANCELED";
 }
 
-function storeClipQuickSaveShortcutSettings(encodedFolderId, savePosition, saveScale, saveAudioState) {
-    var folderId = decodeURIComponent(encodedFolderId || "");
-    var folders = readClipFolderRecords();
-    if (folderId) {
-        var folderExists = false;
-        for (var i = 0; i < folders.length; i++) {
-            if (folders[i].id === folderId) {
-                folderExists = true;
-                break;
-            }
-        }
-        if (!folderExists) return "ERROR: Quick Save folder was not found.";
-    }
-    app.settings.saveSetting("SceneKeeper Quick Save", "FolderId", folderId);
-    app.settings.saveSetting("SceneKeeper Quick Save", "SavePosition", savePosition ? "1" : "0");
-    app.settings.saveSetting("SceneKeeper Quick Save", "SaveScale", saveScale ? "1" : "0");
-    app.settings.saveSetting("SceneKeeper Quick Save", "SaveAudio", saveAudioState ? "1" : "0");
-    return "QUICK_SAVE_SETTINGS_STORED";
-}
-
-function getSceneKeeperQuickSaveRevision() {
-    if (!app.settings.haveSetting("SceneKeeper Quick Save", "RefreshRevision")) return "0";
-    return app.settings.getSetting("SceneKeeper Quick Save", "RefreshRevision");
-}
-
-function getSceneKeeperQuickSaveStatus() {
-    return getSceneKeeperQuickSaveRevision() + "|" + encodeURIComponent(
-        app.settings.haveSetting("SceneKeeper Quick Save", "RefreshClipId")
-            ? app.settings.getSetting("SceneKeeper Quick Save", "RefreshClipId")
-            : "");
-}
-
-function quickSaveSelectedClipsFromShortcut(skipRevisionUpdate, startAtIndex, folderIdOverride, savePositionOverride, saveScaleOverride, saveAudioOverride) {
+function saveSelectedClipsToFolder(encodedFolderId, savePosition, saveScale, saveAudioState, startAtIndex) {
     var comp = getActiveComp();
     if (!comp) return "ERROR: Select footage clips in an active composition first.";
-    if (typeof folderIdOverride !== "string" && !app.settings.haveSetting("SceneKeeper Quick Save", "FolderId")) {
-        return "ERROR: Open a collection folder in SceneKeeper before using Quick Save.";
+    var folderId;
+    try {
+        folderId = decodeURIComponent(encodedFolderId || "");
+    } catch (decodeError) {
+        return "ERROR: The selected save folder is invalid.";
     }
-    var folderId = typeof folderIdOverride === "string"
-        ? folderIdOverride
-        : app.settings.getSetting("SceneKeeper Quick Save", "FolderId");
-    if (!folderId) return "ERROR: The currently open SceneKeeper location is Home. Open a collection folder and try again.";
+    if (!folderId) return "ERROR: Choose a collection folder first.";
     var folders = readClipFolderRecords();
     var folderExists = false;
     var folderName = "";
@@ -2642,22 +2610,13 @@ function quickSaveSelectedClipsFromShortcut(skipRevisionUpdate, startAtIndex, fo
             break;
         }
     }
-    if (!folderExists) return "ERROR: The saved Quick Save folder no longer exists. Choose a collection folder in SceneKeeper again.";
+    if (!folderExists) return "ERROR: The selected collection folder no longer exists.";
 
     var selectedLayers = comp.selectedLayers || [];
     if (!selectedLayers.length) return "ERROR: Select one or more footage layers first.";
-    var savePosition = typeof savePositionOverride === "boolean"
-        ? savePositionOverride
-        : (!app.settings.haveSetting("SceneKeeper Quick Save", "SavePosition") ||
-        app.settings.getSetting("SceneKeeper Quick Save", "SavePosition") !== "0");
-    var saveScale = typeof saveScaleOverride === "boolean"
-        ? saveScaleOverride
-        : (!app.settings.haveSetting("SceneKeeper Quick Save", "SaveScale") ||
-        app.settings.getSetting("SceneKeeper Quick Save", "SaveScale") !== "0");
-    var saveAudio = typeof saveAudioOverride === "boolean"
-        ? saveAudioOverride
-        : (app.settings.haveSetting("SceneKeeper Quick Save", "SaveAudio") &&
-        app.settings.getSetting("SceneKeeper Quick Save", "SaveAudio") === "1");
+    var shouldSavePosition = savePosition === true;
+    var shouldSaveScale = saveScale === true;
+    var shouldSaveAudio = saveAudioState === true;
     var savedCount = 0;
     var failures = [];
     var lastSavedClipId = "";
@@ -2668,11 +2627,11 @@ function quickSaveSelectedClipsFromShortcut(skipRevisionUpdate, startAtIndex, fo
         var result;
         try {
             result = saveSelectedClipFavorite(
-                encodeURIComponent(folderId), savePosition, saveScale, saveAudio, "");
+                encodeURIComponent(folderId), shouldSavePosition, shouldSaveScale, shouldSaveAudio, "");
             if (result.indexOf("DUPLICATE_IN_POINT|") === 0) {
                 var duplicateFields = result.split("|");
                 pendingClipFavoriteCapture = null;
-                return "QUICKSAVE_DUPLICATE|" + savedCount + "|" + encodeURIComponent(folderName) + "|" +
+                return "CLIPSAVE_DUPLICATE|" + savedCount + "|" + encodeURIComponent(folderName) + "|" +
                     encodeURIComponent(failures.join(" | ")) + "|" + encodeURIComponent(lastSavedClipId) + "|" +
                     layerIndex + "|" + duplicateFields[1] + "|" + duplicateFields[2];
             }
@@ -2690,31 +2649,7 @@ function quickSaveSelectedClipsFromShortcut(skipRevisionUpdate, startAtIndex, fo
     if (savedCount === 0 && firstLayerIndex === 0) {
         return "ERROR: No selected clips were saved. " + failures.join(" | ");
     }
-    if (skipRevisionUpdate !== true) {
-        var revision = parseInt(getSceneKeeperQuickSaveRevision(), 10);
-        if (isNaN(revision)) revision = 0;
-        app.settings.saveSetting("SceneKeeper Quick Save", "RefreshClipId", lastSavedClipId);
-        app.settings.saveSetting("SceneKeeper Quick Save", "RefreshRevision", String(revision + 1));
-    }
-    return "QUICKSAVE_DONE|" + savedCount + "|" + encodeURIComponent(folderName) + "|" + encodeURIComponent(failures.join(" | ")) + "|" + encodeURIComponent(lastSavedClipId) + "|CLIP_RECORD|" + encodeURIComponent(JSON.stringify(lastClipFavoriteSavedRecord));
-}
-
-function quickSaveSelectedClipsToFolder(encodedFolderId, savePosition, saveScale, saveAudioState, startAtIndex) {
-    var settingsResult = storeClipQuickSaveShortcutSettings(encodedFolderId, savePosition, saveScale, saveAudioState);
-    if (String(settingsResult).indexOf("ERROR:") === 0) return settingsResult;
-    return quickSaveSelectedClipsFromShortcut(true, startAtIndex);
-}
-
-function saveSelectedClipsToFolderOnce(encodedFolderId, savePosition, saveScale, saveAudioState, startAtIndex) {
-    var folderId;
-    try {
-        folderId = decodeURIComponent(encodedFolderId || "");
-    } catch (decodeError) {
-        return "ERROR: The selected save folder is invalid.";
-    }
-    return quickSaveSelectedClipsFromShortcut(
-        true, startAtIndex,
-        folderId, savePosition === true, saveScale === true, saveAudioState === true);
+    return "CLIPSAVE_DONE|" + savedCount + "|" + encodeURIComponent(folderName) + "|" + encodeURIComponent(failures.join(" | ")) + "|" + encodeURIComponent(lastSavedClipId) + "|CLIP_RECORD|" + encodeURIComponent(JSON.stringify(lastClipFavoriteSavedRecord));
 }
 
 function renameClipFavorite(index, encodedName) {

@@ -76,6 +76,10 @@
       "Relinking moved footage now reconnects all saved clips to the newly selected file, even when the old source is missing from the project.",
       "The reveal-footage message now displays spaces correctly in filenames.",
       "Restoring previously opened folders and tabs uses a modal prompt and is offered only when reopening SceneKeeper within 30 minutes."
+    ],
+    "1.0.72": [
+      "Removed the Quick Save button and standalone shortcut; save selected clips through the explicit Save to dialog.",
+      "Fixed periodic After Effects freezes by removing repeated composition-wide usage scans and reducing background polling."
     ]
   };
   const whatsNewDialog = document.getElementById("scene-keeper-whats-new");

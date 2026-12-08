@@ -105,11 +105,9 @@
     const favoritePreviewCurrent = document.getElementById("favorite-preview-current");
     const favoritePreviewDuration = document.getElementById("favorite-preview-duration");
     const favoriteMuteButton = document.getElementById("favorite-mute-button");
-    const quickSaveSelectedClipsButton = document.getElementById("quick-save-selected-clips");
     const saveClipDialog = document.getElementById("save-clip-dialog");
     const saveClipNameInput = document.getElementById("save-clip-name");
     const saveClipCurrentLocationButton = document.getElementById("save-clip-current-location-button");
-    const saveClipSceneLocationButton = document.getElementById("save-clip-scene-location-button");
     const saveClipNewFolderButton = document.getElementById("save-clip-new-folder-button");
     const saveClipBreadcrumb = document.getElementById("save-clip-breadcrumb");
     const saveClipFolderList = document.getElementById("save-clip-folder-list");
@@ -330,11 +328,10 @@
     let pendingRandomMarkerAESelectionCount = 0;
     let saveClipPickerFolderId = "";
     let saveClipSelectedFolderId = "";
-    let saveClipCurrentFolderId = "";
     let saveClipDestinationOnlyMode = false;
     const expandedSaveClipFolderIds = new Set();
     const collapsedSaveClipSearchFolderIds = new Set();
-    let pendingQuickSaveBatch = null;
+    let pendingClipSaveBatch = null;
     let pendingDuplicateSaveDecision = null;
     let exportSelectedFootagePaths = [];
     let exportSelectedFolderIds = [];
@@ -592,9 +589,16 @@
         saveAction: {
           label: "GETTING STARTED · 1 OF 4",
           title: "Save your first clip",
-          copy: "The sample footage layer is selected in the tutorial composition. Click Save a Selected Clip to add it to the Getting Started collection.",
+          copy: "The sample footage layer is selected in the tutorial composition. Choose a collection to save it to.",
+          next: "Choose collection",
+          target: ""
+        },
+        saveExample: {
+          label: "GETTING STARTED · 1 OF 4",
+          title: "Save your first clip",
+          copy: "Choose the Getting Started collection, then save the selected sample clip.",
           next: "Save example",
-          target: "#quick-save-selected-clips",
+          target: "#save-clip-current-location-button",
           targetAction: true
         },
         saving: {
@@ -925,7 +929,9 @@
       if (guidedTourStep === "welcome" || guidedTourStep === "error") {
         prepareGuidedTutorialExample();
       } else if (guidedTourStep === "saveAction") {
-        quickSaveSelectedClipsButton.click();
+        showSaveClipDialog(true);
+      } else if (guidedTourStep === "saveExample") {
+        saveClipCurrentLocationButton.click();
       } else if (guidedTourStep === "insert") {
         if (insertFavoriteButton.disabled) {
           showActionNotification("Select the saved example clip first.");
@@ -1157,17 +1163,6 @@
       } catch (error) {
         setResult(`Could not save clip defaults: ${error.message}`, "error");
       }
-      persistQuickSaveShortcutSettings();
-    }
-
-    function persistQuickSaveShortcutSettings(folderId) {
-      const cep = window.__adobe_cep__;
-      if (!cep || typeof cep.evalScript !== "function") return;
-      const targetFolderId = typeof folderId === "string" ? folderId : (favoriteFolders.some((folder) => folder.id === selectedFolderId)
-        ? selectedFolderId
-        : "");
-      const encodedFolderId = JSON.stringify(encodeURIComponent(targetFolderId));
-      cep.evalScript(`storeClipQuickSaveShortcutSettings(${encodedFolderId}, ${saveDefaultPosition.checked}, ${saveDefaultScale.checked}, ${saveDefaultAudio.checked})`, () => {});
     }
 
     function loadClipDefaults() {
@@ -1511,7 +1506,7 @@
         syncMissingFootageCount();
         if (changed) renderFavoriteClips();
         if (!missingFootageModal.hidden) renderMissingFootageList();
-        refreshClipUsageCounts(finishRequest);
+        finishRequest();
       }, (message) => {
         footageStatusRequestActive = false;
         pendingFootageStatusCallback = null;
@@ -2515,9 +2510,9 @@
         return;
       }
 
-      const isBackgroundLoad = /^(listClipFavorites|listClipFavoriteFootageStatus|listClipFolders|listClipTrash|getClipSettings|getSceneKeeperQuickSaveStatus|getRandomMarkerSkipSuggestions|getRandomMarkerNames|getSelectedRandomMarkerSlots|sceneKeeperGetClipFavoriteUsageV2|createSceneKeeperBackup)\(/.test(scriptCall);
+      const isBackgroundLoad = /^(listClipFavorites|listClipFavoriteFootageStatus|listClipFolders|listClipTrash|getClipSettings|getRandomMarkerSkipSuggestions|getRandomMarkerNames|getSelectedRandomMarkerSlots|sceneKeeperGetClipFavoriteUsageV2|createSceneKeeperBackup)\(/.test(scriptCall);
       if (!isBackgroundLoad) setResult("Working...", "");
-      const libraryAction = /^(createClipFolder|moveClipFolder|renameClipFolder|renameClipFavoriteFootage|deleteClipFolder|deleteClipFavorites|assignClipFavoriteFolder|saveSelectedClipFavorite|quickSaveSelectedClipsToFolder|saveSelectedClipsToFolderOnce|confirmClipFavoriteDuplicateSave|cancelClipFavoriteDuplicateSave|renameClipFavorite|updateClipFavorite|reorderClipFavorites|reorderClipFolders|reorderClipLibraryItems|deleteClipFavorite|deleteClipFavoriteFootage|restoreClipTrashItem|relinkClipFavoriteFootage|importClipFavorites)\(/.test(scriptCall);
+      const libraryAction = /^(createClipFolder|moveClipFolder|renameClipFolder|renameClipFavoriteFootage|deleteClipFolder|deleteClipFavorites|assignClipFavoriteFolder|saveSelectedClipFavorite|saveSelectedClipsToFolder|confirmClipFavoriteDuplicateSave|cancelClipFavoriteDuplicateSave|renameClipFavorite|updateClipFavorite|reorderClipFavorites|reorderClipFolders|reorderClipLibraryItems|deleteClipFavorite|deleteClipFavoriteFootage|restoreClipTrashItem|relinkClipFavoriteFootage|importClipFavorites)\(/.test(scriptCall);
       const timelineAction = /^(insertClipFavorite|insertClipFavoriteIntoSelectedPrecomp|insertRandomClipFavoriteForSelectedFootage|insertRandomClipsBetweenMarkers|replaceRandomMarkerClips|replaceSelectedClipFromFolders|quickReplaceSelectedClip|prepareSelectedClipReplaceSlots|deleteRandomMarkerPrecomps)\(/.test(scriptCall);
       const encodedCommand = JSON.stringify(encodeURIComponent(scriptCall));
       const hostCall = libraryAction
@@ -3148,7 +3143,6 @@
     function restoreExplorerTab(tab) {
       selectedFootagePath = tab.sourcePath || "";
       selectedFolderId = tab.folderId || "";
-      persistQuickSaveShortcutSettings(selectedFolderId);
       librarySearch.value = tab.search || "";
       selectedFavoriteStorageIndex = tab.selectedFavoriteStorageIndex;
       selectedLibraryItemKey = tab.selectedLibraryItemKey || "";
@@ -3592,7 +3586,6 @@
       const { recordHistory = true } = options;
       selectedFootagePath = "";
       selectedFolderId = folderId || "";
-      persistQuickSaveShortcutSettings(selectedFolderId);
       selectedFavoriteStorageIndex = null;
       selectedLibraryItemKey = "";
       favoriteResultsMode = selectedFootagePath ? "clips" : "footage";
@@ -3920,7 +3913,6 @@
 
     window.addEventListener("blur", () => {
       favoriteList.querySelectorAll(".favorite-result video").forEach((video) => video.pause());
-      persistQuickSaveShortcutSettings();
     });
 
     function renderFavoriteClips() {
@@ -5661,11 +5653,8 @@
       saveClipCurrentLocationButton.disabled = saveClipDestinationOnlyMode && !destinationFolderId;
       const pickerHelp = saveClipDialog.querySelector(".save-clip-current-location small");
       pickerHelp.textContent = saveClipDestinationOnlyMode
-        ? "Choose a folder for this save only. Your usual Quick Save folder stays unchanged."
+        ? "Choose a folder for this save only. Your usual save destination stays unchanged."
         : "Select a folder below or expand it to browse subfolders.";
-      const sceneFolder = favoriteFolders.find((folder) => folder.id === saveClipCurrentFolderId);
-      saveClipSceneLocationButton.hidden = saveClipDestinationOnlyMode || !sceneFolder;
-      if (sceneFolder) saveClipSceneLocationButton.textContent = `Quick save in "${sceneFolder.name}"`;
       updateSaveClipNamePlaceholder(destinationFolderId);
     }
 
@@ -5820,10 +5809,6 @@
       saveClipPosition.checked = saveDefaultPosition.checked;
       saveClipScale.checked = saveDefaultScale.checked;
       saveClipAudio.checked = saveDefaultAudio.checked;
-      saveClipCurrentFolderId = favoriteFolders.some((folder) => folder.id === selectedFolderId)
-        ? selectedFolderId
-        : "";
-      if (!destinationOnly) persistQuickSaveShortcutSettings(saveClipCurrentFolderId);
       saveClipPickerFolderId = startingFolderId;
       saveClipDialog.querySelector("#save-clip-dialog-title").textContent = destinationOnly
         ? "Save selected clips to…"
@@ -5844,30 +5829,27 @@
       }
     }
 
-    function decodeQuickSaveField(value) {
+    function decodeClipSaveField(value) {
       try { return decodeURIComponent(value || ""); }
       catch (error) { return value || ""; }
     }
 
-    function runQuickSaveBatch(startAtIndex = 0) {
-      if (!pendingQuickSaveBatch) return;
-      quickSaveSelectedClipsButton.disabled = true;
-      const batch = pendingQuickSaveBatch;
+    function runClipSaveBatch(startAtIndex = 0) {
+      if (!pendingClipSaveBatch) return;
+      const batch = pendingClipSaveBatch;
       const encodedFolderId = JSON.stringify(encodeURIComponent(batch.folderId));
-      const saveFunction = batch.oneTimeFolder ? "saveSelectedClipsToFolderOnce" : "quickSaveSelectedClipsToFolder";
       callAE(
-        `${saveFunction}(${encodedFolderId}, ${batch.savePosition}, ${batch.saveScale}, ${batch.saveAudio}, ${startAtIndex})`,
+        `saveSelectedClipsToFolder(${encodedFolderId}, ${batch.savePosition}, ${batch.saveScale}, ${batch.saveAudio}, ${startAtIndex})`,
         "",
         (response) => {
-          quickSaveSelectedClipsButton.disabled = false;
           const fields = String(response || "").split("|");
-          if (fields[0] === "QUICKSAVE_DUPLICATE") {
+          if (fields[0] === "CLIPSAVE_DUPLICATE") {
             batch.savedCount += Number(fields[1]) || 0;
-            const duplicateFolderName = decodeQuickSaveField(fields[2]);
-            const duplicateFailures = decodeQuickSaveField(fields[3]);
-            const lastSavedClipId = decodeQuickSaveField(fields[4]);
+            const duplicateFolderName = decodeClipSaveField(fields[2]);
+            const duplicateFailures = decodeClipSaveField(fields[3]);
+            const lastSavedClipId = decodeClipSaveField(fields[4]);
             const duplicateLayerIndex = Number(fields[5]);
-            const duplicateName = decodeQuickSaveField(fields[6]) || "an existing clip";
+            const duplicateName = decodeClipSaveField(fields[6]) || "an existing clip";
             const duplicateInPoint = Number(fields[7]);
             if (duplicateFailures) batch.failures.push(duplicateFailures);
             if (lastSavedClipId) batch.lastSavedClipId = lastSavedClipId;
@@ -5882,8 +5864,8 @@
             cancelDuplicateSaveButton.focus();
             return;
           }
-          if (fields[0] !== "QUICKSAVE_DONE") {
-            pendingQuickSaveBatch = null;
+          if (fields[0] !== "CLIPSAVE_DONE") {
+            pendingClipSaveBatch = null;
             setResult(response || "Could not save the selected clips.", "error");
             if (guidedTourActive && guidedTourStep === "saving") {
               guidedTourBusy = false;
@@ -5892,9 +5874,9 @@
             return;
           }
           batch.savedCount += Number(fields[1]) || 0;
-          const folderName = decodeQuickSaveField(fields[2]);
-          const failures = decodeQuickSaveField(fields[3]);
-          const clipId = decodeQuickSaveField(fields[4]) || batch.lastSavedClipId || "";
+          const folderName = decodeClipSaveField(fields[2]);
+          const failures = decodeClipSaveField(fields[3]);
+          const clipId = decodeClipSaveField(fields[4]) || batch.lastSavedClipId || "";
           const savedRecordMarker = fields.indexOf("CLIP_RECORD");
           if (savedRecordMarker >= 0) {
             try {
@@ -5906,9 +5888,9 @@
           }
           if (clipId) batch.lastSavedClipId = clipId;
           if (failures) batch.failures.push(failures);
-          pendingQuickSaveBatch = null;
+          pendingClipSaveBatch = null;
           refreshFavoriteFolders();
-          if (batch.oneTimeFolder) {
+          if (batch.selectDestinationAfterSave) {
             selectedFolderId = batch.folderId;
             favoriteResultsMode = "clips";
             syncActiveExplorerTab();
@@ -5927,8 +5909,7 @@
           }
         },
         (message) => {
-          quickSaveSelectedClipsButton.disabled = false;
-          pendingQuickSaveBatch = null;
+          pendingClipSaveBatch = null;
           setResult(message, "error");
           if (guidedTourActive && guidedTourStep === "saving") {
             guidedTourBusy = false;
@@ -5988,29 +5969,6 @@
       closeExtraClipActions();
     });
 
-    quickSaveSelectedClipsButton.addEventListener("click", () => {
-      const saveTargetFolderId = selectedFolderId;
-      if (!favoriteFolders.some((folder) => folder.id === saveTargetFolderId)) {
-        setResult("Open a collection folder before saving.", "error");
-        return;
-      }
-      pendingQuickSaveBatch = {
-        folderId: saveTargetFolderId,
-        savePosition: saveDefaultPosition.checked,
-        saveScale: saveDefaultScale.checked,
-        saveAudio: saveDefaultAudio.checked,
-        savedCount: 0,
-        failures: [],
-        lastSavedClipId: "",
-        oneTimeFolder: false
-      };
-      if (guidedTourActive && guidedTourStep === "saveAction") {
-        guidedTourBusy = true;
-        setGuidedTourStep("saving");
-      }
-      runQuickSaveBatch();
-    });
-
     saveToFolderOpenButton.addEventListener("click", () => showSaveClipDialog(true));
 
     saveClipCurrentLocationButton.addEventListener("click", () => {
@@ -6018,10 +5976,14 @@
         const folderId = saveClipSelectedFolderId || saveClipPickerFolderId;
         const folder = favoriteFolders.find((item) => item.id === folderId);
         if (!folder) return;
+        if (guidedTourActive && guidedTourStep === "saveExample") {
+          guidedTourBusy = true;
+          setGuidedTourStep("saving");
+        }
         saveClipDialog.hidden = true;
         saveClipDestinationOnlyMode = false;
         saveClipOptionsDetails.hidden = false;
-        pendingQuickSaveBatch = {
+        pendingClipSaveBatch = {
           folderId,
           savePosition: saveDefaultPosition.checked,
           saveScale: saveDefaultScale.checked,
@@ -6029,15 +5991,12 @@
           savedCount: 0,
           failures: [],
           lastSavedClipId: "",
-          oneTimeFolder: true
+          selectDestinationAfterSave: true
         };
-        runQuickSaveBatch();
+        runClipSaveBatch();
         return;
       }
       saveClipToFolder(saveClipSelectedFolderId || saveClipPickerFolderId);
-    });
-    saveClipSceneLocationButton.addEventListener("click", () => {
-      saveClipToFolder(saveClipCurrentFolderId);
     });
     saveClipNewFolderButton.addEventListener("click", () => {
       const parentFolderId = saveClipSelectedFolderId || saveClipPickerFolderId;
@@ -6071,12 +6030,12 @@
           if (saveAnyway) {
             if (fields[0] === "DUPLICATE_SAVED") {
               pending.batch.savedCount++;
-              pending.batch.lastSavedClipId = decodeQuickSaveField(fields[1]);
+              pending.batch.lastSavedClipId = decodeClipSaveField(fields[1]);
             } else {
               pending.batch.failures.push(response || "Could not save the duplicate clip.");
             }
           }
-          runQuickSaveBatch(pending.nextIndex);
+          runClipSaveBatch(pending.nextIndex);
           return;
         }
         if (!saveAnyway) {
@@ -6087,18 +6046,18 @@
           setResult(response || "Could not save the duplicate clip.", "error");
           return;
         }
-        const clipId = decodeQuickSaveField(fields[1]);
+        const clipId = decodeClipSaveField(fields[1]);
         expandedSaveClipFolderIds.clear();
         const savedRecord = parseClipRecordResponse(response);
         if (savedRecord) {
-          insertOptimisticSavedClip(savedRecord, `Saved duplicate clip: ${decodeQuickSaveField(fields[2])}`);
+          insertOptimisticSavedClip(savedRecord, `Saved duplicate clip: ${decodeClipSaveField(fields[2])}`);
         } else {
-          refreshFavorites(true, `Saved duplicate clip: ${decodeQuickSaveField(fields[2])}`, undefined, undefined, false, clipId, true);
+          refreshFavorites(true, `Saved duplicate clip: ${decodeClipSaveField(fields[2])}`, undefined, undefined, false, clipId, true);
         }
       }, (message) => {
         if (pending.type === "batch") {
           if (saveAnyway) pending.batch.failures.push(message);
-          runQuickSaveBatch(pending.nextIndex);
+          runClipSaveBatch(pending.nextIndex);
           return;
         }
         setResult(message, "error");
@@ -8013,40 +7972,16 @@
     }, 60 * 60 * 1000);
     window.setInterval(() => {
       if (document.visibilityState === "visible") refreshFootageStatus();
-    }, 5000);
-    let quickSaveRefreshRevision = null;
-    let quickSaveRevisionCheckInFlight = false;
-    function checkQuickSaveRefreshRevision() {
-      const cep = window.__adobe_cep__;
-      if (!cep || typeof cep.evalScript !== "function" || quickSaveRevisionCheckInFlight) return;
-      quickSaveRevisionCheckInFlight = true;
-      cep.evalScript("getSceneKeeperQuickSaveStatus()", (response) => {
-        quickSaveRevisionCheckInFlight = false;
-        if (response === undefined || response === null || response === "EvalScript error.") return;
-        const responseParts = String(response).split("|");
-        const revision = responseParts[0];
-        if (quickSaveRefreshRevision === null) {
-          quickSaveRefreshRevision = revision;
-          return;
-        }
-        if (revision !== quickSaveRefreshRevision) {
-          quickSaveRefreshRevision = revision;
-          let clipId = "";
-          try { clipId = decodeURIComponent(responseParts[1] || ""); }
-          catch (decodeError) { clipId = responseParts[1] || ""; }
-          refreshFavorites(false, "", undefined, undefined, true, clipId, true);
-        }
-      });
-    }
-    checkQuickSaveRefreshRevision();
-    window.setInterval(checkQuickSaveRefreshRevision, 300);
+    }, 30000);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
         refreshFootageStatus();
+        refreshClipUsageCounts();
       }
     });
     window.addEventListener("focus", () => {
       refreshFootageStatus();
+      refreshClipUsageCounts();
     });
     callAE("getClipSettings()", "PIXEL_MOTION|ON|OFF", (settings) => {
       const values = settings.split("|");
