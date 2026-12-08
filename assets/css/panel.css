@@ -2358,10 +2358,7 @@
       white-space: nowrap;
     }
 
-    .primary-clip-actions {
-      grid-template-columns: minmax(0, 1fr);
-      margin: 0;
-    }
+    .primary-clip-actions { margin: 0; }
 
     #random-marker-insert-open {
       min-height: 32px;

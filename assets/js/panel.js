@@ -105,9 +105,11 @@
     const favoritePreviewCurrent = document.getElementById("favorite-preview-current");
     const favoritePreviewDuration = document.getElementById("favorite-preview-duration");
     const favoriteMuteButton = document.getElementById("favorite-mute-button");
+    const saveSelectedClipsButton = document.getElementById("save-selected-clips-button");
     const saveClipDialog = document.getElementById("save-clip-dialog");
     const saveClipNameInput = document.getElementById("save-clip-name");
     const saveClipCurrentLocationButton = document.getElementById("save-clip-current-location-button");
+    const saveClipSceneLocationButton = document.getElementById("save-clip-scene-location-button");
     const saveClipNewFolderButton = document.getElementById("save-clip-new-folder-button");
     const saveClipBreadcrumb = document.getElementById("save-clip-breadcrumb");
     const saveClipFolderList = document.getElementById("save-clip-folder-list");
@@ -328,6 +330,7 @@
     let pendingRandomMarkerAESelectionCount = 0;
     let saveClipPickerFolderId = "";
     let saveClipSelectedFolderId = "";
+    let saveClipCurrentFolderId = "";
     let saveClipDestinationOnlyMode = false;
     const expandedSaveClipFolderIds = new Set();
     const collapsedSaveClipSearchFolderIds = new Set();
@@ -589,16 +592,9 @@
         saveAction: {
           label: "GETTING STARTED · 1 OF 4",
           title: "Save your first clip",
-          copy: "The sample footage layer is selected in the tutorial composition. Choose a collection to save it to.",
-          next: "Choose collection",
-          target: ""
-        },
-        saveExample: {
-          label: "GETTING STARTED · 1 OF 4",
-          title: "Save your first clip",
-          copy: "Choose the Getting Started collection, then save the selected sample clip.",
           next: "Save example",
-          target: "#save-clip-current-location-button",
+          copy: "The sample footage layer is selected in the tutorial composition. Click Save a Selected Clip to add it to the Getting Started collection.",
+          target: "#save-selected-clips-button",
           targetAction: true
         },
         saving: {
@@ -929,9 +925,7 @@
       if (guidedTourStep === "welcome" || guidedTourStep === "error") {
         prepareGuidedTutorialExample();
       } else if (guidedTourStep === "saveAction") {
-        showSaveClipDialog(true);
-      } else if (guidedTourStep === "saveExample") {
-        saveClipCurrentLocationButton.click();
+        saveSelectedClipsButton.click();
       } else if (guidedTourStep === "insert") {
         if (insertFavoriteButton.disabled) {
           showActionNotification("Select the saved example clip first.");
@@ -5655,6 +5649,9 @@
       pickerHelp.textContent = saveClipDestinationOnlyMode
         ? "Choose a folder for this save only. Your usual save destination stays unchanged."
         : "Select a folder below or expand it to browse subfolders.";
+      const sceneFolder = favoriteFolders.find((folder) => folder.id === saveClipCurrentFolderId);
+      saveClipSceneLocationButton.hidden = saveClipDestinationOnlyMode || !sceneFolder;
+      if (sceneFolder) saveClipSceneLocationButton.textContent = `Quick save in "${sceneFolder.name}"`;
       updateSaveClipNamePlaceholder(destinationFolderId);
     }
 
@@ -5751,18 +5748,9 @@
       syncSearchClearButtons();
       const encodedFolderId = JSON.stringify(encodeURIComponent(destinationFolderId));
       const encodedCustomName = JSON.stringify(encodeURIComponent(saveClipNameInput.value.trim()));
-      const isGuidedTutorialSave = guidedTourActive && guidedTourStep === "saveExample";
-      if (isGuidedTutorialSave) {
-        guidedTourBusy = true;
-        setGuidedTourStep("saving");
-      }
       saveClipDialog.hidden = true;
       callAE(`saveSelectedClipFavorite(${encodedFolderId}, ${saveClipPosition.checked}, ${saveClipScale.checked}, ${saveClipAudio.checked}, ${encodedCustomName})`, "Clip saved.", (response) => {
         if (response.indexOf("DUPLICATE_IN_POINT|") === 0) {
-          if (isGuidedTutorialSave) {
-            guidedTourBusy = false;
-            setGuidedTourStep("saveExample");
-          }
           const fields = response.split("|");
           let existingClipName = "an existing clip";
           try {
@@ -5782,16 +5770,7 @@
           setResult("Clip saved.", "success");
           return;
         }
-        if (isGuidedTutorialSave && guidedTourActive) {
-          guidedTourBusy = false;
-          guidedTourSampleStorageIndex = selectedFavoriteStorageIndex;
-          setGuidedTourStep("preview");
-        }
       }, (message) => {
-        if (isGuidedTutorialSave) {
-          guidedTourBusy = false;
-          setGuidedTourStep("saveExample");
-        }
         setResult(message, "error");
       });
     }
@@ -5809,6 +5788,9 @@
       saveClipPosition.checked = saveDefaultPosition.checked;
       saveClipScale.checked = saveDefaultScale.checked;
       saveClipAudio.checked = saveDefaultAudio.checked;
+      saveClipCurrentFolderId = favoriteFolders.some((folder) => folder.id === selectedFolderId)
+        ? selectedFolderId
+        : "";
       saveClipPickerFolderId = startingFolderId;
       saveClipDialog.querySelector("#save-clip-dialog-title").textContent = destinationOnly
         ? "Save selected clips to…"
@@ -5816,9 +5798,6 @@
       saveClipOptionsDetails.hidden = destinationOnly;
       renderSaveClipFolderPicker();
       saveClipDialog.hidden = false;
-      if (guidedTourActive && guidedTourStep === "saveAction") {
-        setGuidedTourStep("saveExample");
-      }
       saveClipCurrentLocationButton.focus();
     }
 
@@ -5919,6 +5898,29 @@
       );
     }
 
+    saveSelectedClipsButton.addEventListener("click", () => {
+      const saveTargetFolderId = selectedFolderId;
+      if (!favoriteFolders.some((folder) => folder.id === saveTargetFolderId)) {
+        setResult("Open a collection folder before saving.", "error");
+        return;
+      }
+      pendingClipSaveBatch = {
+        folderId: saveTargetFolderId,
+        savePosition: saveDefaultPosition.checked,
+        saveScale: saveDefaultScale.checked,
+        saveAudio: saveDefaultAudio.checked,
+        savedCount: 0,
+        failures: [],
+        lastSavedClipId: "",
+        selectDestinationAfterSave: false
+      };
+      if (guidedTourActive && guidedTourStep === "saveAction") {
+        guidedTourBusy = true;
+        setGuidedTourStep("saving");
+      }
+      runClipSaveBatch();
+    });
+
     let extraClipActionsHideTimer = null;
     let extraClipActionsFrame = null;
     function closeExtraClipActions() {
@@ -5976,10 +5978,6 @@
         const folderId = saveClipSelectedFolderId || saveClipPickerFolderId;
         const folder = favoriteFolders.find((item) => item.id === folderId);
         if (!folder) return;
-        if (guidedTourActive && guidedTourStep === "saveExample") {
-          guidedTourBusy = true;
-          setGuidedTourStep("saving");
-        }
         saveClipDialog.hidden = true;
         saveClipDestinationOnlyMode = false;
         saveClipOptionsDetails.hidden = false;
@@ -5997,6 +5995,9 @@
         return;
       }
       saveClipToFolder(saveClipSelectedFolderId || saveClipPickerFolderId);
+    });
+    saveClipSceneLocationButton.addEventListener("click", () => {
+      saveClipToFolder(saveClipCurrentFolderId);
     });
     saveClipNewFolderButton.addEventListener("click", () => {
       const parentFolderId = saveClipSelectedFolderId || saveClipPickerFolderId;

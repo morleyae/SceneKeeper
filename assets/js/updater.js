@@ -78,8 +78,11 @@
       "Restoring previously opened folders and tabs uses a modal prompt and is offered only when reopening SceneKeeper within 30 minutes."
     ],
     "1.0.72": [
-      "Removed the Quick Save button and standalone shortcut; save selected clips through the explicit Save to dialog.",
+      "Removed the standalone JSX shortcut while keeping the in-panel clip-saving controls.",
       "Fixed periodic After Effects freezes by removing repeated composition-wide usage scans and reducing background polling."
+    ],
+    "1.0.73": [
+      "Restored the in-panel Save a Selected Clip button and in-dialog save-to-current-folder action; the standalone JSX shortcut remains removed."
     ]
   };
   const whatsNewDialog = document.getElementById("scene-keeper-whats-new");
