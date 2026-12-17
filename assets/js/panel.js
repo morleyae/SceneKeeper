@@ -90,9 +90,15 @@
     const clipEditScaleLink = document.getElementById("clip-edit-scale-link");
     const clipEditAudioToggle = document.getElementById("clip-edit-audio-toggle");
     const clipEditAudioState = document.getElementById("clip-edit-audio-state");
+    const clipEditMotionBlurToggle = document.getElementById("clip-edit-motion-blur-toggle");
+    const clipEditMotionBlurState = document.getElementById("clip-edit-motion-blur-state");
     const clipEditError = document.getElementById("clip-edit-error");
     const confirmClipEditButton = document.getElementById("confirm-clip-edit-button");
     const cancelClipEditButton = document.getElementById("cancel-clip-edit-button");
+    const removeClipKeyframesButton = document.getElementById("remove-clip-keyframes-button");
+    const removeClipKeyframesConfirmation = document.getElementById("remove-clip-keyframes-confirmation");
+    const cancelRemoveClipKeyframesButton = document.getElementById("cancel-remove-clip-keyframes");
+    const confirmRemoveClipKeyframesButton = document.getElementById("confirm-remove-clip-keyframes");
     const favoritePreview = document.getElementById("favorite-preview");
     const favoritePreviewVideo = document.getElementById("favorite-preview-video");
     const favoritePreviewName = document.getElementById("favorite-preview-name");
@@ -235,6 +241,11 @@
     const saveDefaultPosition = document.getElementById("save-default-position");
     const saveDefaultScale = document.getElementById("save-default-scale");
     const saveDefaultAudio = document.getElementById("save-default-audio");
+    const saveDefaultFootageOutpoint = document.getElementById("save-default-footage-outpoint");
+    const saveKeyframesEnabled = document.getElementById("save-keyframes-enabled");
+    const saveKeyframesState = document.getElementById("save-keyframes-state");
+    const insertKeyframesEnabled = document.getElementById("insert-keyframes-enabled");
+    const insertKeyframesState = document.getElementById("insert-keyframes-state");
     const frameBlendingEnabled = document.getElementById("frame-blending-enabled");
     const frameBlendingState = document.getElementById("frame-blending-state");
     const mutedInsertEnabled = document.getElementById("muted-insert-enabled");
@@ -245,14 +256,18 @@
     const deleteConfirmationText = document.getElementById("delete-confirmation-text");
     const importSuccessConfirmation = document.getElementById("import-success-confirmation");
     const importSuccessConfirmationText = document.getElementById("import-success-confirmation-text");
-    const cancelDeleteButton = document.getElementById("cancel-delete-button");
-    const confirmDeleteButton = document.getElementById("confirm-delete-button");
-    const importSuccessOkButton = document.getElementById("import-success-ok-button");
     const explorerRestoreDialog = document.getElementById("explorer-restore-dialog");
     const explorerRestoreSkipButton = document.getElementById("explorer-restore-skip");
     const explorerRestoreConfirmButton = document.getElementById("explorer-restore-confirm");
+    const cancelDeleteButton = document.getElementById("cancel-delete-button");
+    const confirmDeleteButton = document.getElementById("confirm-delete-button");
+    const importSuccessOkButton = document.getElementById("import-success-ok-button");
     let favoriteRecords = [];
     let clipUsageCounts = {};
+    let clipUsageRefreshActive = false;
+    let clipUsageRefreshPending = false;
+    let clipUsageRefreshRenderOnChange = false;
+    let clipUsageRefreshCallbacks = [];
     let libraryFolderHistory = [""];
     let libraryFolderHistoryIndex = 0;
     let guidedTourActive = false;
@@ -347,6 +362,8 @@
     let pendingDeleteFootagePath = null;
     let pendingClipTrashAction = null;
     let clipTrashPreviewEntries = [];
+    let clipTrashResponseCache = null;
+    let pendingImportRelinkPaths = null;
     let favoriteResultsMode = "footage";
     let selectedFootagePath = "";
     let selectedFolderId = "";
@@ -362,7 +379,8 @@
       folderId: "",
       search: "",
       selectedFavoriteStorageIndex: null,
-      selectedLibraryItemKey: ""
+      selectedLibraryItemKey: "",
+      scrollTop: 0
     }];
     let activeExplorerTabId = "explorer-tab-1";
     let nextExplorerTabNumber = 2;
@@ -521,6 +539,8 @@
     window.addEventListener("resize", repositionPanelTooltip);
 
     function syncDeleteMode(isActive) {
+      isActive = Boolean(isActive);
+      if (shiftDeleteMode === isActive) return;
       shiftDeleteMode = isActive;
       favoriteList.querySelectorAll(".clip-more-button").forEach((button) => {
         const entryType = button.dataset.entryType;
@@ -1034,27 +1054,27 @@
     const SAVE_CLIP_DEFAULTS_STORAGE_KEY = "sceneKeeperSaveClipDefaults";
     const WORKSPACES_STORAGE_KEY = "sceneKeeperWorkspaces";
     const EXPLORER_RESTORE_STORAGE_KEY = "sceneKeeperExplorerRestore";
-    const EXPLORER_RESTORE_LAST_OPENED_KEY = "sceneKeeperExplorerLastOpenedAt";
+    const EXPLORER_RESTORE_CLOSED_AT_KEY = "sceneKeeperExplorerClosedAt";
     const EXPLORER_RESTORE_MAX_AGE_MS = 30 * 60 * 1000;
+    const PREVIEW_UPGRADE_COMPLETED_KEY = "SceneKeeper.previewUpgrade.high-h264-v1-960p30.completed";
+    let previewUpgradeBatch = null;
     let pendingExplorerRestoreState = null;
-    let explorerRestoreIsRecent = false;
+    let pendingExplorerScrollRestore = null;
+    let explorerScrollSaveTimer = null;
     try {
+      const closedAt = Number(window.localStorage.getItem(EXPLORER_RESTORE_CLOSED_AT_KEY));
       const now = Date.now();
-      const lastOpenedAt = Number(window.localStorage.getItem(EXPLORER_RESTORE_LAST_OPENED_KEY));
-      explorerRestoreIsRecent = Number.isFinite(lastOpenedAt) &&
-        lastOpenedAt > 0 &&
-        now >= lastOpenedAt &&
-        now - lastOpenedAt <= EXPLORER_RESTORE_MAX_AGE_MS;
-      window.localStorage.setItem(EXPLORER_RESTORE_LAST_OPENED_KEY, String(now));
-      if (explorerRestoreIsRecent) {
+      const closedRecently = Number.isFinite(closedAt) && closedAt > 0 && now >= closedAt &&
+        now - closedAt <= EXPLORER_RESTORE_MAX_AGE_MS;
+      if (closedRecently) {
         const parsedExplorerRestore = JSON.parse(window.localStorage.getItem(EXPLORER_RESTORE_STORAGE_KEY) || "null");
         if (parsedExplorerRestore && Array.isArray(parsedExplorerRestore.tabs) && parsedExplorerRestore.tabs.length) {
           pendingExplorerRestoreState = parsedExplorerRestore;
         }
       }
+      window.localStorage.removeItem(EXPLORER_RESTORE_CLOSED_AT_KEY);
     } catch (error) {
       pendingExplorerRestoreState = null;
-      explorerRestoreIsRecent = false;
     }
     let clipTrackingData = {};
     let clipSortMode = "footage";
@@ -1107,7 +1127,14 @@
       saveClipTrackingData();
     }
 
-    function refreshClipUsageCounts(onComplete) {
+    function refreshClipUsageCounts(onComplete, renderOnChange = true) {
+      if (onComplete) clipUsageRefreshCallbacks.push(onComplete);
+      clipUsageRefreshRenderOnChange = clipUsageRefreshRenderOnChange || renderOnChange;
+      if (clipUsageRefreshActive) {
+        clipUsageRefreshPending = true;
+        return;
+      }
+      clipUsageRefreshActive = true;
       callAE("sceneKeeperGetClipFavoriteUsageV2()", "", (response) => {
         const nextUsageCounts = {};
         if (response && response !== "NO_CLIP_USAGE") {
@@ -1123,8 +1150,34 @@
             }
           });
         }
+        const previousClipIds = Object.keys(clipUsageCounts);
+        const nextClipIds = Object.keys(nextUsageCounts);
+        const countsChanged = previousClipIds.length !== nextClipIds.length ||
+          nextClipIds.some((clipId) => clipUsageCounts[clipId] !== nextUsageCounts[clipId]);
         clipUsageCounts = nextUsageCounts;
-        if (onComplete) onComplete();
+        const shouldRender = countsChanged && clipUsageRefreshRenderOnChange;
+        clipUsageRefreshRenderOnChange = false;
+        clipUsageRefreshActive = false;
+        if (shouldRender) {
+          const savedScrollTop = favoriteList.scrollTop;
+          renderFavoriteClips();
+          favoriteList.scrollTop = savedScrollTop;
+        }
+        const callbacks = clipUsageRefreshCallbacks;
+        clipUsageRefreshCallbacks = [];
+        callbacks.forEach((callback) => callback());
+        if (clipUsageRefreshPending) {
+          clipUsageRefreshPending = false;
+          refreshClipUsageCounts();
+        }
+      }, (message) => {
+        clipUsageRefreshActive = false;
+        clipUsageRefreshPending = false;
+        clipUsageRefreshRenderOnChange = false;
+        const callbacks = clipUsageRefreshCallbacks;
+        clipUsageRefreshCallbacks = [];
+        callbacks.forEach((callback) => callback());
+        setResult(message, "error");
       });
     }
 
@@ -1134,7 +1187,8 @@
           setResult(response.substring(6), "error");
           return;
         }
-        refreshClipUsageCounts(() => renderFavoriteClips());
+        renderFavoriteClips();
+        window.setTimeout(() => refreshClipUsageCounts(null, false), 300);
         if (onSuccess) onSuccess(response);
       });
     }
@@ -1152,7 +1206,9 @@
         window.localStorage.setItem(SAVE_CLIP_DEFAULTS_STORAGE_KEY, JSON.stringify({
           position: saveDefaultPosition.checked,
           scale: saveDefaultScale.checked,
-          audio: saveDefaultAudio.checked
+          audio: saveDefaultAudio.checked,
+          footageOutpoint: saveDefaultFootageOutpoint.checked,
+          footageOutpointInitialized: true
         }));
       } catch (error) {
         setResult(`Could not save clip defaults: ${error.message}`, "error");
@@ -1171,6 +1227,14 @@
         saveDefaultPosition.checked = parsed.position;
         saveDefaultScale.checked = parsed.scale;
         saveDefaultAudio.checked = parsed.audio;
+        if (parsed.footageOutpointInitialized !== true) {
+          saveDefaultFootageOutpoint.checked = true;
+          parsed.footageOutpoint = true;
+          parsed.footageOutpointInitialized = true;
+          window.localStorage.setItem(SAVE_CLIP_DEFAULTS_STORAGE_KEY, JSON.stringify(parsed));
+        } else {
+          saveDefaultFootageOutpoint.checked = parsed.footageOutpoint === true;
+        }
       } catch (error) {
         setResult(`Could not load clip defaults: ${error.message}`, "error");
       }
@@ -1410,7 +1474,8 @@
 
     function renderMissingFootageList() {
       const grouped = new Map();
-      favoriteRecords.filter((record) => record.sourceMissing).forEach((record) => {
+      favoriteRecords.filter((record) => record.sourceMissing &&
+        (!pendingImportRelinkPaths || pendingImportRelinkPaths.has(record.sourcePath))).forEach((record) => {
         const existing = grouped.get(record.sourcePath);
         if (existing) {
           existing.count += 1;
@@ -1438,11 +1503,13 @@
         const path = document.createElement("small");
         path.textContent = displayPath;
         path.title = displayPath;
-        copy.append(name, path);
+        const usage = document.createElement("small");
+        usage.textContent = `${source.count} clip(s) use this source`;
+        copy.append(name, path, usage);
         const relinkButton = document.createElement("button");
         relinkButton.type = "button";
         relinkButton.className = "secondary";
-        relinkButton.textContent = "Relink";
+        relinkButton.textContent = pendingImportRelinkPaths instanceof Set ? "Choose file" : "Relink";
         relinkButton.addEventListener("click", () => {
           missingFootageModal.hidden = true;
           relinkFootageByPath(source.sourcePath);
@@ -1459,9 +1526,29 @@
     }
 
     function openMissingFootageList() {
+      const assistantActive = pendingImportRelinkPaths instanceof Set;
+      const title = document.getElementById("missing-footage-title");
+      const copy = document.getElementById("missing-footage-copy");
+      const done = document.getElementById("missing-footage-done");
+      missingFootageModal.classList.toggle("is-import-assistant", assistantActive);
+      title.textContent = assistantActive ? "Finish importing" : "Missing Footage";
+      copy.textContent = assistantActive
+        ? `${pendingImportRelinkPaths.size} source(s) could not be matched automatically. Choose the correct file for each source; all clips using it will update together. You can finish later from Missing Footage.`
+        : "Relink each missing source. All clips using the same source update together.";
+      done.textContent = assistantActive ? "Finish later" : "Done";
       renderMissingFootageList();
       missingFootageModal.hidden = false;
       focusFullscreenCloseButton();
+    }
+
+    function closeMissingFootageList() {
+      missingFootageModal.hidden = true;
+      pendingImportRelinkPaths = null;
+      missingFootageModal.classList.remove("is-import-assistant");
+      document.getElementById("missing-footage-title").textContent = "Missing Footage";
+      document.getElementById("missing-footage-copy").textContent =
+        "Relink each missing source. All clips using the same source update together.";
+      document.getElementById("missing-footage-done").textContent = "Done";
     }
 
     function refreshFootageStatus(onComplete) {
@@ -1780,6 +1867,15 @@
 
     const storedPreviewQueue = [];
     const maxStoredPreviewDurationSeconds = 10;
+    const highStoredPreviewProfile = {
+      cacheVersion: "high-h264-v1-960p30",
+      width: 960,
+      height: 540,
+      fps: 30,
+      maxRate: "1200k",
+      bufferSize: "2400k",
+      crf: 20
+    };
     const permanentlyDeletedPreviewKeys = new Set();
     let storedPreviewConversionActive = false;
     let storedPreviewCacheDirectory = "";
@@ -1872,7 +1968,11 @@
     }
 
     function getStoredPreviewIdentity(record) {
-      return `${record.sourcePath}|${record.sourceIn}|${record.sourceOut}`;
+      const keyframeRevision = record && record.keyframes
+        ? JSON.stringify(record.keyframes)
+        : "no-keyframes";
+      const motionBlurRevision = record && record.motionBlurEnabled === true ? "motion-blur-on" : "motion-blur-off";
+      return `${record.sourcePath}|${record.sourceIn}|${record.sourceOut}|${keyframeRevision}|${motionBlurRevision}`;
     }
 
     function getStoredPreviewPath(record, requestedVersion, directoryOverride) {
@@ -1885,8 +1985,14 @@
       userDataPath = userDataPath.replace(/^\/([A-Za-z]:\/)/, "$1").replace(/\/$/, "");
       const cacheDirectory = directoryOverride || storedPreviewCacheDirectory || (userDataPath + "/CEP Tool/preview-cache");
       const clipDuration = Math.max(0, Number(record.sourceOut) - Number(record.sourceIn));
-      const cacheVersion = requestedVersion || (clipDuration > maxStoredPreviewDurationSeconds ? "small-h264-v4-10s" : "small-h264-v2");
-      const cacheKey = `${cacheVersion}|${record.sourcePath}|${record.sourceIn}|${record.sourceOut}`;
+      const cacheVersion = requestedVersion || (clipDuration > maxStoredPreviewDurationSeconds
+        ? highStoredPreviewProfile.cacheVersion
+        : highStoredPreviewProfile.cacheVersion);
+      const keyframeRevision = record && record.keyframes
+        ? JSON.stringify(record.keyframes)
+        : "no-keyframes";
+      const motionBlurRevision = record && record.motionBlurEnabled === true ? "motion-blur-on" : "motion-blur-off";
+      const cacheKey = `${cacheVersion}|${record.sourcePath}|${record.sourceIn}|${record.sourceOut}|${keyframeRevision}|${motionBlurRevision}`;
       let hash = 2166136261;
       for (let index = 0; index < cacheKey.length; index++) {
         hash = Math.imul(hash ^ cacheKey.charCodeAt(index), 16777619);
@@ -1899,7 +2005,7 @@
       if (!fs || typeof fs.stat !== "function" || typeof fs.deleteFile !== "function") {
         return "CEP file APIs are unavailable; preview files could not be removed.";
       }
-      const cacheVersions = ["small-h264-v1", "small-h264-v2", "small-h264-v3-15s", "small-h264-v4-10s"];
+      const cacheVersions = ["small-h264-v1", "small-h264-v2", "small-h264-v3-15s", "small-h264-v4-10s", highStoredPreviewProfile.cacheVersion];
       const remainingCacheKeys = new Set();
       const ignoredIdentities = new Set(
         (ignoredFavoriteRecords || []).map((record) => getStoredPreviewIdentity(record))
@@ -2025,14 +2131,20 @@
     }
 
     function buildStoredPreviewConverters(job) {
-      const sourcePath = String(job.record.sourcePath || "");
-      const start = String(Math.max(0, Number(job.record.sourceIn) || 0));
-      const duration = String(Math.max(0.04, Math.min(maxStoredPreviewDurationSeconds, Number(job.record.sourceOut) - Number(job.record.sourceIn))));
+      const hasKeyframeIntermediate = Boolean(job.keyframeIntermediatePath);
+      const sourcePath = String(job.keyframeIntermediatePath || job.record.sourcePath || "");
+      const start = hasKeyframeIntermediate
+        ? "0"
+        : String(Math.max(0, Number(job.record.sourceIn) || 0));
+      const duration = String(Math.max(0.04, Math.min(
+        maxStoredPreviewDurationSeconds,
+        Number(job.record.sourceOut) - Number(job.record.sourceIn)
+      )));
       const args = [
         "-y", "-ss", start, "-i", sourcePath, "-t", duration,
-        "-vf", "scale=480:480:force_original_aspect_ratio=decrease:force_divisible_by=2,fps=15",
-        "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-        "-maxrate", "200k", "-bufsize", "400k", "-pix_fmt", "yuv420p",
+        "-vf", `scale=${highStoredPreviewProfile.width}:${highStoredPreviewProfile.height}:force_original_aspect_ratio=decrease:force_divisible_by=2,fps=${highStoredPreviewProfile.fps}`,
+        "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", String(highStoredPreviewProfile.crf),
+        "-maxrate", highStoredPreviewProfile.maxRate, "-bufsize", highStoredPreviewProfile.bufferSize, "-pix_fmt", "yuv420p",
         "-movflags", "+faststart", job.outputPath
       ];
       const isWindows = /Windows/i.test(navigator.userAgent || "");
@@ -2090,7 +2202,7 @@
           command: "/usr/bin/avconvert",
           args: [
             "--source", sourcePath,
-            "--preset", "Preset640x480",
+            "--preset", "Preset1280x720",
             "--output", job.outputPath,
             "--start", start,
             "--duration", duration,
@@ -2146,10 +2258,35 @@
         return;
       }
 
-      const candidates = buildStoredPreviewConverters(job);
+      const startHostKeyframeRender = (continueCallback) => {
+        if (!job.record.keyframes) {
+          continueCallback();
+          return;
+        }
+        const cep = window.__adobe_cep__;
+        if (!cep || typeof cep.evalScript !== "function") {
+          finishStoredPreviewJob(job, "", "After Effects could not render the keyframe preview.");
+          return;
+        }
+        const intermediatePath = job.outputPath + ".ae.mov";
+        const script = `renderClipFavoriteKeyframePreview(${JSON.stringify(Number(job.record.storageIndex) || 0)}, ${JSON.stringify(encodeURIComponent(intermediatePath))})`;
+        cep.evalScript(script, (response) => {
+          const result = String(response || "");
+          if (!result.startsWith("RENDERED|")) {
+            finishStoredPreviewJob(job, "", result || "After Effects could not render the keyframe preview.");
+            return;
+          }
+          job.keyframeIntermediatePath = result.substring("RENDERED|".length);
+          continueCallback();
+        });
+      };
+
       storedPreviewConversionActive = true;
-      startStoredPreviewEstimate(job);
-      const launchFailures = [];
+      startHostKeyframeRender(() => {
+        const candidates = buildStoredPreviewConverters(job);
+        storedPreviewConversionActive = true;
+        startStoredPreviewEstimate(job);
+        const launchFailures = [];
       const tryCandidate = (index, lastError) => {
         if (index >= candidates.length) {
           const launchDetails = launchFailures.slice(-4).join(" ");
@@ -2205,10 +2342,150 @@
         };
         window.setTimeout(poll, 250);
       };
-      tryCandidate(0, "No video converter is available.");
+        tryCandidate(0, "No video converter is available.");
+      });
     }
 
-    function requestStoredPreview(record, callback, progressCallback) {
+    function previewUpgradeIsCompleted() {
+      try {
+        return window.localStorage.getItem(PREVIEW_UPGRADE_COMPLETED_KEY) === "true";
+      } catch (error) {
+        return false;
+      }
+    }
+
+    function previewUpgradeNeedsWork() {
+      if (!favoriteRecords.length) return false;
+      let needsWork = false;
+      favoriteRecords.forEach((record) => {
+        if (!record || record.sourceMissing || !record.sourcePath) return;
+        try {
+          const path = getStoredPreviewPath(record);
+          if (!hasStoredPreview(path)) needsWork = true;
+        } catch (error) {
+          needsWork = true;
+        }
+      });
+      return needsWork;
+    }
+
+    function maybePromptPreviewUpgrade() {
+      if (previewUpgradeIsCompleted()) return;
+      if (!previewUpgradeNeedsWork()) {
+        markPreviewUpgradeCompleted();
+        return;
+      }
+      const dialog = document.getElementById("preview-upgrade-dialog");
+      if (dialog) {
+        dialog.hidden = false;
+        document.getElementById("preview-upgrade-create").focus();
+      }
+    }
+
+    function markPreviewUpgradeCompleted() {
+      try {
+        window.localStorage.setItem(PREVIEW_UPGRADE_COMPLETED_KEY, "true");
+      } catch (error) {}
+      previewUpgradeBatch = null;
+      const dialog = document.getElementById("preview-upgrade-dialog");
+      if (dialog) dialog.hidden = true;
+    }
+
+    function updatePreviewUpgradeProgress() {
+      const batch = previewUpgradeBatch;
+      if (!batch) return;
+      const progress = document.getElementById("preview-upgrade-progress");
+      const progressBar = document.getElementById("preview-upgrade-progress-bar");
+      const status = document.getElementById("preview-upgrade-progress-status");
+      const count = document.getElementById("preview-upgrade-progress-count");
+      const processed = batch.completed + batch.failed + batch.skipped;
+      const percent = batch.total ? Math.round(processed / batch.total * 100) : 100;
+      progress.hidden = false;
+      progressBar.max = 100;
+      progressBar.value = percent;
+      status.textContent = batch.cancelled
+        ? "Preview upgrade cancelled"
+        : (batch.currentName || "Creating previews...");
+      count.textContent = `${processed} / ${batch.total}`;
+    }
+
+    function finishPreviewUpgradeBatchIfComplete() {
+      const batch = previewUpgradeBatch;
+      if (!batch || batch.cancelled) return;
+      const processed = batch.completed + batch.failed + batch.skipped;
+      if (processed < batch.total) return;
+      updatePreviewUpgradeProgress();
+      if (batch.failed === 0) {
+        markPreviewUpgradeCompleted();
+        setResult(`Created improved previews for ${batch.completed} clip${batch.completed === 1 ? "" : "s"}.${batch.skipped ? ` Skipped ${batch.skipped} missing clip${batch.skipped === 1 ? "" : "s"}.` : ""}`, batch.skipped ? "warning" : "success");
+      } else {
+        setResult(`Preview upgrade finished with ${batch.failed} error${batch.failed === 1 ? "" : "s"}. Try again next time.`, "warning");
+      }
+    }
+
+    function startPreviewUpgradeBatch() {
+      if (previewUpgradeBatch && previewUpgradeBatch.running) return;
+      const eligible = favoriteRecords.filter((record) => record && record.sourcePath && !record.sourceMissing);
+      previewUpgradeBatch = {
+        running: true,
+        cancelled: false,
+        total: favoriteRecords.length,
+        completed: 0,
+        failed: 0,
+        skipped: favoriteRecords.filter((record) => record && (record.sourceMissing || !record.sourcePath)).length,
+        currentName: "Preparing previews..."
+      };
+      document.getElementById("preview-upgrade-not-now").hidden = true;
+      document.getElementById("preview-upgrade-create").hidden = true;
+      document.getElementById("preview-upgrade-cancel").hidden = false;
+      updatePreviewUpgradeProgress();
+
+      if (!eligible.length) {
+        markPreviewUpgradeCompleted();
+        setResult("Preview upgrade completed.", "success");
+        return;
+      }
+
+      eligible.forEach((record) => {
+        const batch = previewUpgradeBatch;
+        batch.currentName = record.displayName || record.sourceName || "Creating preview...";
+        requestStoredPreview(record, (path, errorMessage) => {
+          if (!previewUpgradeBatch || previewUpgradeBatch !== batch || batch.cancelled) return;
+          if (path) batch.completed++;
+          else batch.failed++;
+          batch.currentName = "Creating previews...";
+          updatePreviewUpgradeProgress();
+          finishPreviewUpgradeBatchIfComplete();
+        }, null, batch);
+      });
+      updatePreviewUpgradeProgress();
+    }
+
+    function cancelPreviewUpgradeBatch() {
+      const batch = previewUpgradeBatch;
+      if (!batch) return;
+      batch.cancelled = true;
+      batch.running = false;
+      for (let index = storedPreviewQueue.length - 1; index >= 0; index--) {
+        if (storedPreviewQueue[index].previewUpgradeBatch === batch) {
+          storedPreviewQueue.splice(index, 1);
+        }
+      }
+      updatePreviewUpgradeProgress();
+      document.getElementById("preview-upgrade-cancel").hidden = true;
+      document.getElementById("preview-upgrade-not-now").hidden = false;
+      document.getElementById("preview-upgrade-not-now").textContent = "Close";
+      document.getElementById("preview-upgrade-create").hidden = false;
+      document.getElementById("preview-upgrade-create").textContent = "Retry";
+    }
+
+    document.getElementById("preview-upgrade-create").addEventListener("click", startPreviewUpgradeBatch);
+    document.getElementById("preview-upgrade-not-now").addEventListener("click", () => {
+      document.getElementById("preview-upgrade-dialog").hidden = true;
+    });
+    document.getElementById("preview-upgrade-cancel").addEventListener("click", cancelPreviewUpgradeBatch);
+
+    function requestStoredPreview(record, callback, progressCallback, previewUpgradeBatch) {
       permanentlyDeletedPreviewKeys.delete(getStoredPreviewIdentity(record));
       let outputPath;
       try {
@@ -2228,7 +2505,7 @@
         callback(outputPath, "");
         return;
       }
-      storedPreviewQueue.push({ record, outputPath, callback, progressCallback });
+      storedPreviewQueue.push({ record, outputPath, callback, progressCallback, previewUpgradeBatch });
       updateStoredPreviewEstimates();
       processStoredPreviewQueue();
     }
@@ -2362,12 +2639,7 @@
               favoritePreviewMessage.textContent = errorMessage || "Could not create a saved preview.";
               return;
             }
-            if (favoritePreviewVideo.dataset.storedPreview !== "true" &&
-                favoritePreviewVideo.readyState >= 2 &&
-                favoritePreviewVideo.videoWidth > 0 &&
-                favoritePreviewVideo.videoHeight > 0) {
-              return;
-            }
+            if (favoritePreviewVideo.dataset.storedPreview === "true") return;
             favoritePreviewVideo.dataset.storedPreview = "true";
             favoritePreviewVideo.onerror = showStoredPreviewError;
             favoritePreviewVideo.src = localFileUrl(previewPath);
@@ -2504,9 +2776,10 @@
         return;
       }
 
-      const isBackgroundLoad = /^(listClipFavorites|listClipFavoriteFootageStatus|listClipFolders|listClipTrash|getClipSettings|getRandomMarkerSkipSuggestions|getRandomMarkerNames|getSelectedRandomMarkerSlots|sceneKeeperGetClipFavoriteUsageV2|createSceneKeeperBackup)\(/.test(scriptCall);
+      const isBackgroundLoad = /^(listClipFavorites|listClipFavoriteFootageStatus|listClipFolders|listClipTrash|getClipSettings|getRandomMarkerSkipSuggestions|getRandomMarkerNames|getSelectedRandomMarkerSlots|getClipFavoriteKeyframeLocks|sceneKeeperGetClipFavoriteUsageV2|createSceneKeeperBackup)\(/.test(scriptCall);
       if (!isBackgroundLoad) setResult("Working...", "");
       const libraryAction = /^(createClipFolder|moveClipFolder|renameClipFolder|renameClipFavoriteFootage|deleteClipFolder|deleteClipFavorites|assignClipFavoriteFolder|saveSelectedClipFavorite|saveSelectedClipsToFolder|confirmClipFavoriteDuplicateSave|cancelClipFavoriteDuplicateSave|renameClipFavorite|updateClipFavorite|reorderClipFavorites|reorderClipFolders|reorderClipLibraryItems|deleteClipFavorite|deleteClipFavoriteFootage|restoreClipTrashItem|relinkClipFavoriteFootage|importClipFavorites)\(/.test(scriptCall);
+      if (libraryAction) clipTrashResponseCache = null;
       const timelineAction = /^(insertClipFavorite|insertClipFavoriteIntoSelectedPrecomp|insertRandomClipFavoriteForSelectedFootage|insertRandomClipsBetweenMarkers|replaceRandomMarkerClips|replaceSelectedClipFromFolders|quickReplaceSelectedClip|prepareSelectedClipReplaceSlots|deleteRandomMarkerPrecomps)\(/.test(scriptCall);
       const encodedCommand = JSON.stringify(encodeURIComponent(scriptCall));
       const hostCall = libraryAction
@@ -2565,7 +2838,10 @@
           : `Redid: ${description}`;
         refreshFavorites(false, statusMessage);
         refreshFavoriteFolders();
-        if (!clipTrashModal.hidden) loadClipTrash();
+        if (!clipTrashModal.hidden) {
+          clipTrashResponseCache = null;
+          loadClipTrash(true);
+        }
       });
     }
 
@@ -2610,7 +2886,6 @@
       selectedFootagePath = "";
       updateLibrarySelectionVisuals();
       updateFavoriteSelection();
-      renderFavoriteClips();
     }
 
     favoritesSection.addEventListener("click", (event) => {
@@ -2835,6 +3110,11 @@
       clipEditAudioState.textContent = isOn ? "On" : "Off";
     }
 
+    function syncClipMotionBlurToggleState() {
+      const isOn = clipEditMotionBlurToggle.checked;
+      clipEditMotionBlurState.textContent = isOn ? "On" : "Off";
+    }
+
     [clipEditIn, clipEditOut, clipEditPositionX, clipEditPositionY, clipEditScaleX, clipEditScaleY].forEach((input) => {
       input.addEventListener("input", () => {
         if (input.value.trim() === "") {
@@ -2852,6 +3132,7 @@
       });
     });
     clipEditAudioToggle.addEventListener("change", syncClipAudioToggleState);
+    clipEditMotionBlurToggle.addEventListener("change", syncClipMotionBlurToggleState);
     clipEditScaleLink.addEventListener("click", () => {
       clipEditScalesLinked = !clipEditScalesLinked;
       if (clipEditScalesLinked) {
@@ -2859,6 +3140,45 @@
       }
       syncClipScaleLinkState();
     });
+
+    function clipRecordHasPropertyKeyframes(record, propertyName) {
+      if (!record || !record.keyframes) return false;
+      const normalizedName = String(propertyName).toLower().replace(/[^a-z]/g, "");
+      const properties = record.keyframes.properties;
+      if (!Array.isArray(properties)) return false;
+      return properties.some((property) => {
+        if (!property) return false;
+        const matchName = String(property.matchName || "").toLowerCase().replace(/[^a-z]/g, "");
+        const displayName = String(property.name || property.displayName || "").toLower().replace(/[^a-z]/g, "");
+        const propertyLabel = String(property.label || property.propertyLabel || "").toLower().replace(/[^a-z]/g, "");
+        return matchName === `adbe${normalizedName}` ||
+          matchName.includes(normalizedName) ||
+          displayName === normalizedName ||
+          displayName.includes(normalizedName) ||
+          propertyLabel === normalizedName ||
+          propertyLabel.includes(normalizedName);
+      });
+    }
+
+    function clipRecordHasPositionKeyframes(record) {
+      return clipRecordHasPropertyKeyframes(record, "position");
+    }
+
+    function clipRecordHasScaleKeyframes(record) {
+      return clipRecordHasPropertyKeyframes(record, "scale");
+    }
+
+    function applyClipEditKeyframeLocks(positionLocked, scaleLocked) {
+      clipEditPositionX.disabled = positionLocked;
+      clipEditPositionY.disabled = positionLocked;
+      clipEditScaleX.disabled = scaleLocked;
+      clipEditScaleY.disabled = scaleLocked;
+      clipEditScaleLink.disabled = scaleLocked;
+      document.getElementById("clip-edit-position-x-hint").hidden = !positionLocked;
+      document.getElementById("clip-edit-position-y-hint").hidden = !positionLocked;
+      document.getElementById("clip-edit-scale-x-hint").hidden = !scaleLocked;
+      document.getElementById("clip-edit-scale-y-hint").hidden = !scaleLocked;
+    }
 
     function openClipEditDialog(record) {
       pendingClipEditRecord = record;
@@ -2870,19 +3190,92 @@
       clipEditOut.value = Number.isFinite(record.sourceOut) ? formatThreeDecimalValue(record.sourceOut) : "";
       clipEditPositionX.value = Number.isFinite(record.positionX) ? formatThreeDecimalValue(record.positionX) : "";
       clipEditPositionY.value = Number.isFinite(record.positionY) ? formatThreeDecimalValue(record.positionY) : "";
+      const positionKeyframesLocked = clipRecordHasPositionKeyframes(record);
       clipEditScaleX.value = Number.isFinite(record.scaleX) ? formatThreeDecimalValue(record.scaleX) : "";
       clipEditScaleY.value = Number.isFinite(record.scaleY) ? formatThreeDecimalValue(record.scaleY) : "";
+      const scaleKeyframesLocked = clipRecordHasScaleKeyframes(record);
+      applyClipEditKeyframeLocks(positionKeyframesLocked, scaleKeyframesLocked);
       updateLinkedScale(clipEditScaleX);
       clipEditAudioToggle.checked = record.audioEnabled === true;
+      clipEditMotionBlurToggle.checked = record.motionBlurEnabled === true;
+      removeClipKeyframesButton.disabled = !record.keyframes;
       syncClipAudioToggleState();
+      syncClipMotionBlurToggleState();
       clipEditError.hidden = true;
       clipEditError.textContent = "";
       clipEditDialog.hidden = false;
+      callAE(`getClipFavoriteKeyframeLocks(${record.storageIndex})`, "", (response) => {
+        const parts = String(response || "0|0|0").split("|");
+        applyClipEditKeyframeLocks(parts[0] === "1", parts[1] === "1");
+        removeClipKeyframesButton.disabled = parts[2] !== "1";
+      }, () => {
+        removeClipKeyframesButton.disabled = !record.keyframes;
+      });
       clipEditName.focus();
       clipEditName.select();
     }
 
+    removeClipKeyframesButton.addEventListener("click", () => {
+      if (!pendingClipEditRecord || removeClipKeyframesButton.disabled) return;
+      removeClipKeyframesConfirmation.hidden = false;
+      cancelRemoveClipKeyframesButton.focus();
+    });
+
+    cancelRemoveClipKeyframesButton.addEventListener("click", () => {
+      removeClipKeyframesConfirmation.hidden = true;
+      removeClipKeyframesButton.focus();
+    });
+
+    removeClipKeyframesConfirmation.addEventListener("click", (event) => {
+      if (event.target === removeClipKeyframesConfirmation) {
+        removeClipKeyframesConfirmation.hidden = true;
+        removeClipKeyframesButton.focus();
+      }
+    });
+
+    confirmRemoveClipKeyframesButton.addEventListener("click", () => {
+      const record = pendingClipEditRecord;
+      if (!record) return;
+      confirmRemoveClipKeyframesButton.disabled = true;
+      callAE(`removeClipFavoriteKeyframes(${record.storageIndex})`, "", (response) => {
+        confirmRemoveClipKeyframesButton.disabled = false;
+        removeClipKeyframesConfirmation.hidden = true;
+        if (response.indexOf("ERROR:") === 0) {
+          clipEditError.textContent = response;
+          clipEditError.hidden = false;
+          return;
+        }
+        record.keyframes = null;
+        clipEditPositionX.disabled = false;
+        clipEditPositionY.disabled = false;
+        clipEditScaleX.disabled = false;
+        clipEditScaleY.disabled = false;
+        clipEditScaleLink.disabled = false;
+        document.getElementById("clip-edit-position-x-hint").hidden = true;
+        document.getElementById("clip-edit-position-y-hint").hidden = true;
+        document.getElementById("clip-edit-scale-x-hint").hidden = true;
+        document.getElementById("clip-edit-scale-y-hint").hidden = true;
+        removeClipKeyframesButton.disabled = true;
+        clipEditError.textContent = response;
+        clipEditError.hidden = false;
+        refreshFavorites(false, response, record.storageIndex);
+      }, (message) => {
+        confirmRemoveClipKeyframesButton.disabled = false;
+        clipEditError.textContent = message;
+        clipEditError.hidden = false;
+      });
+    });
+
     function closeClipEditDialog() {
+      clipEditPositionX.disabled = false;
+      clipEditPositionY.disabled = false;
+      clipEditScaleX.disabled = false;
+      clipEditScaleY.disabled = false;
+      clipEditScaleLink.disabled = false;
+      document.getElementById("clip-edit-position-x-hint").hidden = true;
+      document.getElementById("clip-edit-position-y-hint").hidden = true;
+      document.getElementById("clip-edit-scale-x-hint").hidden = true;
+      document.getElementById("clip-edit-scale-y-hint").hidden = true;
       clipEditDialog.hidden = true;
       pendingClipEditRecord = null;
     }
@@ -2981,14 +3374,17 @@
         return;
       }
 
+      const positionKeyframesLocked = clipRecordHasPositionKeyframes(record);
+      const scaleKeyframesLocked = clipRecordHasScaleKeyframes(record);
       const values = [
         sourceIn,
         sourceOut,
-        formatThreeDecimalValue(clipEditPositionX.value),
-        formatThreeDecimalValue(clipEditPositionY.value),
-        formatThreeDecimalValue(clipEditScaleX.value),
-        formatThreeDecimalValue(clipEditScaleY.value),
-        clipEditAudioToggle.checked ? "1" : "0"
+        positionKeyframesLocked ? formatThreeDecimalValue(record.positionX) : formatThreeDecimalValue(clipEditPositionX.value),
+        positionKeyframesLocked ? formatThreeDecimalValue(record.positionY) : formatThreeDecimalValue(clipEditPositionY.value),
+        scaleKeyframesLocked ? formatThreeDecimalValue(record.scaleX) : formatThreeDecimalValue(clipEditScaleX.value),
+        scaleKeyframesLocked ? formatThreeDecimalValue(record.scaleY) : formatThreeDecimalValue(clipEditScaleY.value),
+        clipEditAudioToggle.checked ? "1" : "0",
+        clipEditMotionBlurToggle.checked ? "1" : "0"
       ];
       if (displayName !== getClipDisplayName(record)) values.push(displayName);
       const encodedValues = values.map((value) => JSON.stringify(encodeURIComponent(value)));
@@ -3005,7 +3401,8 @@
         formatThreeDecimalValue(clipEditPositionY.value) === formatThreeDecimalValue(record.positionY) &&
         formatThreeDecimalValue(clipEditScaleX.value) === formatThreeDecimalValue(record.scaleX) &&
         formatThreeDecimalValue(clipEditScaleY.value) === formatThreeDecimalValue(record.scaleY) &&
-        clipEditAudioToggle.checked === (record.audioEnabled === true);
+        clipEditAudioToggle.checked === (record.audioEnabled === true) &&
+        clipEditMotionBlurToggle.checked === (record.motionBlurEnabled === true);
       const editScript = nameOnlyChanged
         ? `renameClipFavorite(${record.storageIndex}, ${JSON.stringify(encodeURIComponent(displayName))})`
         : `updateClipFavorite(${record.storageIndex}, ${encodedValues.join(", ")})`;
@@ -3082,8 +3479,30 @@
       const record = favoriteRecords.find((entry) => entry.sourcePath === sourcePath);
       if (!record) return;
       callAE(`relinkClipFavoriteFootage(${record.storageIndex})`, "", (response) => {
+        if (pendingImportRelinkPaths instanceof Set) {
+          if (response.indexOf("Relinked saved clips") === 0) {
+            pendingImportRelinkPaths.delete(sourcePath);
+            if (!pendingImportRelinkPaths.size) {
+              pendingImportRelinkPaths = null;
+              closeMissingFootageList();
+              refreshFavorites(false, response, record.storageIndex);
+              refreshFavoriteFolders();
+              setResult("Import complete. All missing footage sources were relinked.", "success");
+              return;
+            }
+            refreshFavorites(false, response, record.storageIndex, openMissingFootageList);
+          } else {
+            setResult(response, response === "Relink canceled." ? "" : "error");
+            openMissingFootageList();
+          }
+          refreshFavoriteFolders();
+          return;
+        }
         refreshFavorites(false, response, record.storageIndex);
         refreshFavoriteFolders();
+      }, (message) => {
+        if (pendingImportRelinkPaths instanceof Set) openMissingFootageList();
+        setResult(message, "error");
       });
     }
 
@@ -3102,17 +3521,21 @@
     }
 
     function saveRecentExplorerState() {
+      if (pendingExplorerRestoreState) return;
       try {
-        window.localStorage.setItem(EXPLORER_RESTORE_STORAGE_KEY, JSON.stringify({
+        const snapshot = {
+          savedAt: Date.now(),
           tabs: explorerTabs.map((tab) => ({
             folderId: tab.folderId || "",
             sourcePath: tab.sourcePath || "",
             search: tab.search || "",
             selectedFavoriteStorageIndex: tab.selectedFavoriteStorageIndex,
-            selectedLibraryItemKey: tab.selectedLibraryItemKey || ""
+            selectedLibraryItemKey: tab.selectedLibraryItemKey || "",
+            scrollTop: Math.max(0, Number(tab.scrollTop) || 0)
           })),
           activeTabIndex: Math.max(0, explorerTabs.findIndex((tab) => tab.id === activeExplorerTabId))
-        }));
+        };
+        window.localStorage.setItem(EXPLORER_RESTORE_STORAGE_KEY, JSON.stringify(snapshot));
       } catch (error) {
         // Keep the explorer usable when local storage is unavailable.
       }
@@ -3126,8 +3549,36 @@
       tab.search = librarySearch.value;
       tab.selectedFavoriteStorageIndex = selectedFavoriteStorageIndex;
       tab.selectedLibraryItemKey = selectedLibraryItemKey;
+      if (!pendingExplorerScrollRestore || pendingExplorerScrollRestore.tabId !== tab.id) {
+        tab.scrollTop = favoriteList.scrollTop;
+      }
       saveRecentExplorerState();
     }
+
+    favoriteList.addEventListener("scroll", () => {
+      const tab = getActiveExplorerTab();
+      if (!tab || (pendingExplorerScrollRestore && pendingExplorerScrollRestore.tabId === tab.id)) return;
+      tab.scrollTop = favoriteList.scrollTop;
+      if (explorerScrollSaveTimer !== null) window.clearTimeout(explorerScrollSaveTimer);
+      explorerScrollSaveTimer = window.setTimeout(() => {
+        explorerScrollSaveTimer = null;
+        saveRecentExplorerState();
+      }, 140);
+    }, { passive: true });
+
+    let explorerCloseRecorded = false;
+    function recordExplorerClose() {
+      if (explorerCloseRecorded) return;
+      explorerCloseRecorded = true;
+      syncActiveExplorerTab();
+      try {
+        window.localStorage.setItem(EXPLORER_RESTORE_CLOSED_AT_KEY, String(Date.now()));
+      } catch (error) {
+        // Session restoration is optional if local storage is unavailable.
+      }
+    }
+    window.addEventListener("pagehide", recordExplorerClose);
+    window.addEventListener("beforeunload", recordExplorerClose);
 
     function isExplorerTabDrag(event) {
       return event.dataTransfer &&
@@ -3141,24 +3592,59 @@
       selectedFavoriteStorageIndex = tab.selectedFavoriteStorageIndex;
       selectedLibraryItemKey = tab.selectedLibraryItemKey || "";
       favoriteResultsMode = selectedFootagePath ? "clips" : "footage";
+      pendingExplorerScrollRestore = {
+        tabId: tab.id,
+        scrollTop: Math.max(0, Number(tab.scrollTop) || 0)
+      };
       syncSearchClearButtons();
     }
 
+    function applyPendingExplorerScrollRestore() {
+      const pending = pendingExplorerScrollRestore;
+      if (!pending) return;
+      pendingExplorerScrollRestore = null;
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (activeExplorerTabId !== pending.tabId) return;
+          favoriteList.scrollTop = pending.scrollTop;
+          syncActiveExplorerTab();
+        });
+      });
+    }
+
+    function hasRestorableExplorerSession(snapshot) {
+      if (!snapshot || !Array.isArray(snapshot.tabs) || !snapshot.tabs.length) return false;
+      return snapshot.tabs.length > 1 || snapshot.tabs.some((tab) => tab && (tab.folderId || tab.search || tab.sourcePath));
+    }
+
     function showExplorerRestoreDialog() {
-      if (!explorerRestoreIsRecent || !pendingExplorerRestoreState || explorerRestoreDialog.hidden === false) return;
-      const meaningfulTabs = pendingExplorerRestoreState.tabs.filter((tab) =>
-        !tab.folderId || favoriteFolders.some((folder) => folder.id === tab.folderId));
-      if (meaningfulTabs.length <= 1 && !meaningfulTabs.some((tab) => tab.folderId || tab.search || tab.sourcePath)) {
+      if (!hasRestorableExplorerSession(pendingExplorerRestoreState)) {
         pendingExplorerRestoreState = null;
         return;
       }
-
       explorerRestoreDialog.hidden = false;
       explorerRestoreSkipButton.focus();
     }
 
-    function restorePendingExplorerState() {
-      const snapshot = pendingExplorerRestoreState;
+    explorerRestoreSkipButton.addEventListener("click", () => {
+      pendingExplorerRestoreState = null;
+      explorerRestoreDialog.hidden = true;
+      saveRecentExplorerState();
+      librarySearch.focus();
+    });
+
+    explorerRestoreConfirmButton.addEventListener("click", () => {
+      restorePendingExplorerState();
+      explorerRestoreDialog.hidden = true;
+      setResult("Last session restored.", "success");
+      requestAnimationFrame(() => {
+        const activeItem = libraryTabs.querySelector('[role="tab"][aria-selected="true"]');
+        if (activeItem) activeItem.focus();
+      });
+    });
+
+    function restorePendingExplorerState(snapshotOverride) {
+      const snapshot = snapshotOverride || pendingExplorerRestoreState;
       pendingExplorerRestoreState = null;
       if (!snapshot) return;
       const restoredTabs = snapshot.tabs.map((tab, index) => {
@@ -3171,7 +3657,8 @@
           folderId,
           search: tab.search || "",
           selectedFavoriteStorageIndex: tab.selectedFavoriteStorageIndex,
-          selectedLibraryItemKey: tab.selectedLibraryItemKey || ""
+          selectedLibraryItemKey: tab.selectedLibraryItemKey || "",
+          scrollTop: Math.max(0, Number(tab.scrollTop) || 0)
         };
       });
       if (!restoredTabs.length) return;
@@ -3198,9 +3685,7 @@
         option.textContent = workspace.name;
         workspaceSelect.appendChild(option);
       });
-      workspaceSelect.value = savedWorkspaces.some((workspace) => workspace.id === previousId)
-        ? previousId
-        : "";
+      workspaceSelect.value = savedWorkspaces.some((workspace) => workspace.id === previousId) ? previousId : "";
       const hasSelection = Boolean(workspaceSelect.value);
       workspaceOpenButton.disabled = !hasSelection;
       workspaceUpdateButton.disabled = !hasSelection;
@@ -3220,6 +3705,9 @@
               folders: Array.isArray(workspace.folders)
                 ? workspace.folders.filter((folderId) => typeof folderId === "string" && folderId)
                 : workspace.tabs.map((tab) => tab && typeof tab.folderId === "string" ? tab.folderId : "").filter(Boolean),
+              scrollTops: Array.isArray(workspace.scrollTops)
+                ? workspace.scrollTops.map((scrollTop) => Math.max(0, Number(scrollTop) || 0))
+                : [],
               activeFolderIndex: Number.isInteger(workspace.activeFolderIndex)
                 ? workspace.activeFolderIndex
                 : Math.max(0, (workspace.tabs || []).findIndex((tab) => tab && tab.folderId))
@@ -3268,6 +3756,7 @@
         id: existing ? existing.id : `workspace-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
         name,
         folders: explorerTabs.map((tab) => tab.folderId || "").filter(Boolean),
+        scrollTops: explorerTabs.filter((tab) => tab.folderId).map((tab) => Math.max(0, Number(tab.scrollTop) || 0)),
         activeFolderIndex: Math.max(0, explorerTabs.slice(0, Math.max(0, explorerTabs.findIndex((tab) => tab.id === activeExplorerTabId) + 1))
           .filter((tab) => tab.folderId).length - 1)
       };
@@ -3279,8 +3768,8 @@
       setResult(`${selectedWorkspace ? "Saved changes to" : "Saved"} workspace: ${name}`, "success");
     }
 
-    function openSelectedWorkspace() {
-      const workspace = savedWorkspaces.find((entry) => entry.id === workspaceSelect.value);
+    function openWorkspace(workspaceId) {
+      const workspace = savedWorkspaces.find((entry) => entry.id === workspaceId);
       if (!workspace) return;
       const folderIds = workspace.folders.filter((folderId) => favoriteFolders.some((folder) => folder.id === folderId));
       const restoredTabs = folderIds.map((folderId, index) => {
@@ -3290,7 +3779,8 @@
           sourcePath: "",
           search: "",
           selectedFavoriteStorageIndex: null,
-          selectedLibraryItemKey: ""
+          selectedLibraryItemKey: "",
+          scrollTop: Math.max(0, Number(workspace.scrollTops && workspace.scrollTops[index]) || 0)
         };
       });
       explorerTabs = restoredTabs.length ? restoredTabs : [{
@@ -3299,7 +3789,8 @@
         folderId: "",
         search: "",
         selectedFavoriteStorageIndex: null,
-        selectedLibraryItemKey: ""
+        selectedLibraryItemKey: "",
+        scrollTop: 0
       }];
       const activeIndex = Math.min(Math.max(Number(workspace.activeFolderIndex) || 0, 0), explorerTabs.length - 1);
       activeExplorerTabId = explorerTabs[activeIndex].id;
@@ -3308,12 +3799,15 @@
       restoreExplorerTab(explorerTabs[activeIndex]);
 
       renderFavoriteClips();
-      favoriteList.scrollTop = 0;
       const settingsModal = document.getElementById("settings-modal");
       settingsModal.hidden = true;
       settingsToggle.setAttribute("aria-expanded", "false");
       settingsToggle.focus();
       setResult(`Opened workspace: ${workspace.name}`, "success");
+    }
+
+    function openSelectedWorkspace() {
+      openWorkspace(workspaceSelect.value);
     }
 
     function deleteSelectedWorkspace() {
@@ -3494,7 +3988,8 @@
         folderId: "",
         search: "",
         selectedFavoriteStorageIndex: null,
-        selectedLibraryItemKey: ""
+        selectedLibraryItemKey: "",
+        scrollTop: 0
       };
       explorerTabs.push(tab);
       activeExplorerTabId = tab.id;
@@ -3511,7 +4006,8 @@
         folderId,
         search: "",
         selectedFavoriteStorageIndex: null,
-        selectedLibraryItemKey: ""
+        selectedLibraryItemKey: "",
+        scrollTop: 0
       };
       explorerTabs.push(tab);
       activeExplorerTabId = tab.id;
@@ -3536,24 +4032,6 @@
     }
 
     newLibraryTabButton.addEventListener("click", createExplorerTab);
-
-    function hideExplorerRestoreDialog() {
-      explorerRestoreDialog.hidden = true;
-    }
-
-    explorerRestoreSkipButton.addEventListener("click", () => {
-      pendingExplorerRestoreState = null;
-      hideExplorerRestoreDialog();
-    });
-
-    explorerRestoreConfirmButton.addEventListener("click", () => {
-      restorePendingExplorerState();
-      hideExplorerRestoreDialog();
-      requestAnimationFrame(() => {
-        const activeItem = libraryTabs.querySelector(`[role="tab"][aria-selected="true"]`);
-        if (activeItem) activeItem.focus();
-      });
-    });
 
     function syncLibraryNavButtons() {
       if (!libraryNavBackButton || !libraryNavForwardButton) return;
@@ -3590,6 +4068,9 @@
       }
       renderFavoriteClips();
       favoriteList.scrollTop = 0;
+      const activeTab = getActiveExplorerTab();
+      if (activeTab) activeTab.scrollTop = 0;
+      syncActiveExplorerTab();
     }
 
     function navigateLibraryHistory(direction) {
@@ -3719,20 +4200,40 @@
       let hoverRequested = false;
       let clipStart = 0;
       let clipEnd = 0;
-      let previewResizeObserver = null;
       const updateCompositionPreview = () => {
         const thumbnail = video.parentElement;
         if (!thumbnail) return;
-        if (clipPreviewFormat === "landscape") {
+
+        if (record.keyframes && clipPreviewFormat === "landscape") {
+          video.style.removeProperty("left");
+          video.style.removeProperty("top");
+          video.style.removeProperty("right");
+          video.style.removeProperty("bottom");
           video.style.width = "100%";
           video.style.height = "100%";
-          video.style.left = "0";
-          video.style.top = "0";
+          video.style.maxWidth = "100%";
+          video.style.maxHeight = "100%";
           video.style.objectFit = "contain";
           video.classList.remove("is-composition-positioned");
           video.classList.add("is-fit-preview");
           return;
         }
+
+        if (record.keyframes) {
+          video.style.removeProperty("left");
+          video.style.removeProperty("top");
+          video.style.removeProperty("right");
+          video.style.removeProperty("bottom");
+          video.style.width = "100%";
+          video.style.height = "100%";
+          video.style.maxWidth = "100%";
+          video.style.maxHeight = "100%";
+          video.style.objectFit = "cover";
+          video.classList.remove("is-composition-positioned");
+          video.classList.remove("is-fit-preview");
+          return;
+        }
+
         video.classList.remove("is-fit-preview");
         if (!video.videoWidth || !video.videoHeight ||
             !Number.isFinite(record.compWidth) || !Number.isFinite(record.compHeight) ||
@@ -3755,6 +4256,8 @@
         const videoHeight = footageHeight * layerScaleY * compositionScale;
         const positionX = Number.isFinite(record.positionX) ? record.positionX : record.compWidth / 2;
         const positionY = Number.isFinite(record.positionY) ? record.positionY : record.compHeight / 2;
+        video.style.maxWidth = "none";
+        video.style.maxHeight = "none";
         video.style.width = `${videoWidth}px`;
         video.style.height = `${videoHeight}px`;
         video.style.left = `${width / 2 + (positionX - record.compWidth / 2) * compositionScale - videoWidth / 2}px`;
@@ -3781,16 +4284,6 @@
       };
       video.addEventListener("loadedmetadata", () => {
         updateCompositionPreview();
-        if (video.classList.contains("is-composition-positioned") && !previewResizeObserver && "ResizeObserver" in window) {
-          previewResizeObserver = new ResizeObserver(() => {
-            if (!video.isConnected) {
-              previewResizeObserver.disconnect();
-              return;
-            }
-            updateCompositionPreview();
-          });
-          previewResizeObserver.observe(video.parentElement);
-        }
         const lastFrame = Math.max(0, video.duration - 0.05);
         if (video.dataset.storedPreview === "true") {
           clipStart = 0;
@@ -3804,7 +4297,12 @@
         }
       });
       video.addEventListener("loadeddata", revealThumbnail);
-      video.addEventListener("seeked", revealThumbnail);
+      let seekRevealReady = false;
+      video.addEventListener("seeked", () => {
+        if (seekRevealReady) return;
+        seekRevealReady = true;
+        revealThumbnail();
+      });
       video.addEventListener("timeupdate", () => {
         if (hoverRequested && hoverPreviewEnabled && clipEnd > clipStart && video.currentTime >= clipEnd - 0.04) {
           video.currentTime = clipStart;
@@ -3847,12 +4345,7 @@
               placeholder.title = errorMessage || "Could not create a saved preview.";
               return;
             }
-            if (video.dataset.storedPreview !== "true" &&
-                video.readyState >= 2 &&
-                video.videoWidth > 0 &&
-                video.videoHeight > 0) {
-              return;
-            }
+            if (video.dataset.storedPreview === "true") return;
             video.dataset.storedPreview = "true";
             video.addEventListener("error", showStoredPreviewError, { once: true });
             video.src = localFileUrl(previewPath);
@@ -3897,6 +4390,7 @@
         },
         leave: () => {
           hoverRequested = false;
+          updateCompositionPreview();
           video.pause();
           if (video.readyState >= 2 && Math.abs(video.currentTime - clipStart) > 0.05) {
             video.currentTime = clipStart;
@@ -3990,6 +4484,8 @@
                   return;
                 }
                 setResult(response || `Added “${entry.name}” to the selected precomp.`, "success");
+                renderFavoriteClips();
+                window.setTimeout(() => refreshClipUsageCounts(null, false), 300);
               });
             } },
             { label: "Relink Footage", run: () => relinkFootageByPath(entry.clip.sourcePath) },
@@ -4378,14 +4874,18 @@
         title.className = "favorite-footage-group-title";
         title.textContent = getClipFootageName(clip);
         heading.appendChild(title);
-        const originalName = String(clip.footageMetadata && clip.footageMetadata.originalName || "").trim();
         heading.title = String(clip.sourcePath || clip.sourceName || "");
         const showFootageActions = (event) => {
           event.stopPropagation();
           const actions = [];
-          if (originalName && originalName !== getClipFootageName(clip)) {
-            actions.push({ type: "info", label: "Original name", value: originalName });
-          }
+          const currentName = getClipFootageName(clip);
+          const originalName = String(clip.footageMetadata && clip.footageMetadata.originalName || "").trim();
+          const isRenamed = Boolean(originalName && originalName !== currentName);
+          actions.push({
+            type: "info",
+            label: isRenamed ? "Original name" : "Full name",
+            value: isRenamed ? originalName : currentName
+          });
           actions.push(
             { label: "Reveal Footage", run: () => callAE(`revealClipFavoriteFootage(${clip.storageIndex})`, "") },
             { label: "Rename Footage", run: () => openRenameDialog({
@@ -4434,18 +4934,14 @@
           resultItemContainer = favoriteList;
           return;
         }
-        let previousGroupKey = null;
-        entries.forEach((entry) => {
-          if (entry.type === "folder") addFolderEntry(entry.folder);
-          else {
-            if (clipSortMode === "footage") {
-              const groupKey = getClipFootageGroupKey(entry.clip);
-              if (groupKey !== previousGroupKey) addFootageGroupHeading(entry.clip);
-              previousGroupKey = groupKey;
-            }
-            addClipEntry(entry.clip);
-          }
-        });
+        if (entries.length) {
+          resultItemContainer = favoriteList;
+          entries.forEach((entry) => {
+            if (entry.type === "folder") addFolderEntry(entry.folder);
+            else addClipEntry(entry.clip);
+          });
+          resultItemContainer = favoriteList;
+        }
       }
 
       function sortClips(clips) {
@@ -4454,6 +4950,15 @@
 
       if (query) {
         const matchingFolders = sortFolderRecords(favoriteFolders.filter((folder) => folder.name.toLocaleLowerCase().includes(query)));
+        const matchingClips = sortClips(favoriteRecords.filter((record) => {
+          const searchableText = [
+            record.displayName,
+            record.sourceName,
+            ...getFolderTrail(record.folderId).map((folder) => folder.name)
+          ];
+          return searchableText.some((value) => String(value || "").toLocaleLowerCase().includes(query));
+        }));
+        resultItemContainer = favoriteList;
         if (clipSortMode === "footage" && matchingFolders.length) {
           const folderGrid = document.createElement("div");
           folderGrid.className = "favorite-footage-folder-grid";
@@ -4464,16 +4969,10 @@
         } else {
           matchingFolders.forEach(addFolderEntry);
         }
-        addSortedClipEntries(sortClips(favoriteRecords.filter((record) => {
-          const searchableText = [
-            record.displayName,
-            record.sourceName,
-            ...getFolderTrail(record.folderId).map((folder) => folder.name)
-          ];
-          return searchableText.some((value) => String(value || "").toLocaleLowerCase().includes(query));
-        })));
+        addSortedClipEntries(matchingClips);
         if (!favoriteList.childElementCount) showEmptyResults(`No results for "${librarySearch.value.trim()}".`);
         updateFavoriteSelection();
+        applyPendingExplorerScrollRestore();
         return;
       }
 
@@ -4516,6 +5015,7 @@
         }
       }
       updateFavoriteSelection();
+      applyPendingExplorerScrollRestore();
     }
 
     function getDeletedClipAnchorStorageIndex(indices) {
@@ -4534,6 +5034,14 @@
     }
 
     let activeSmoothLibraryScroll = null;
+
+    function resetFavoriteListScroll() {
+      if (activeSmoothLibraryScroll !== null) {
+        cancelAnimationFrame(activeSmoothLibraryScroll);
+        activeSmoothLibraryScroll = null;
+      }
+      favoriteList.scrollTop = 0;
+    }
 
     function easeInOutCubic(progress) {
       return progress < 0.5
@@ -4593,6 +5101,18 @@
       }
 
       smoothLibraryScrollTo(targetTop, 520);
+    }
+
+    function scrollFavoriteItemToTop(storageIndex) {
+      const selectedButton = favoriteList.querySelector(`[data-storage-index="${storageIndex}"]`);
+      if (!selectedButton) return;
+      const item = selectedButton.closest(".favorite-result-item") || selectedButton;
+      const listBounds = favoriteList.getBoundingClientRect();
+      const itemBounds = item.getBoundingClientRect();
+      const listStyle = window.getComputedStyle(favoriteList);
+      const topInset = favoriteList.clientTop + (parseFloat(listStyle.paddingTop) || 0);
+      const targetTop = favoriteList.scrollTop + itemBounds.top - listBounds.top - topInset;
+      smoothLibraryScrollTo(targetTop, 320);
     }
 
     function scheduleSelectedFavoriteScroll(center = false) {
@@ -5229,8 +5749,7 @@
       });
     }
 
-    function loadClipTrash() {
-      callAE("listClipTrash()", "", (response) => {
+    function renderClipTrash(response) {
         clipTrashList.innerHTML = "";
         clipTrashPreviewEntries = [];
         let count = 0;
@@ -5239,7 +5758,26 @@
             const fields = line.split("\t");
             let entry;
             try {
-              if (fields[0] === "F" && fields.length === 2) {
+              if (fields[0] === "F2" && fields.length === 2) {
+                const folderEntry = JSON.parse(decodeURIComponent(fields[1]));
+                entry = {
+                  type: "folder",
+                  name: folderEntry.name || "Folder",
+                  detail: `${folderEntry.clipCount || 0} clip(s), ${folderEntry.folderCount || 0} subfolder(s)`,
+                  parentId: folderEntry.parentId || "",
+                  previewRecords: folderEntry.previewRecords || []
+                };
+              } else if (fields[0] === "B2" && fields.length === 2) {
+                const batchEntry = JSON.parse(decodeURIComponent(fields[1]));
+                const batchFolderIds = Array.from(new Set(batchEntry.clips.map((clip) => clip.folderId || "")));
+                entry = {
+                  type: "clips",
+                  name: `${batchEntry.clips.length} selected clips`,
+                  detail: `${batchEntry.clips.length} clip(s)`,
+                  folderId: batchFolderIds.length === 1 ? batchFolderIds[0] : "",
+                  previewRecords: batchEntry.clips
+                };
+              } else if (fields[0] === "F" && fields.length === 2) {
                 const folderEntry = JSON.parse(decodeURIComponent(fields[1]));
                 entry = {
                   type: "folder",
@@ -5335,7 +5873,8 @@
                 selectedLibraryItemKey = "";
                 refreshFavorites(false, result);
                 refreshFavoriteFolders();
-                loadClipTrash();
+                clipTrashResponseCache = null;
+                loadClipTrash(true);
               });
             });
 
@@ -5361,6 +5900,19 @@
         emptyClipTrashButton.disabled = count === 0;
         clipTrashToggle.title = count ? `Recently deleted items (${count})` : "Recently deleted items";
         clipTrashToggle.setAttribute("aria-label", clipTrashToggle.title);
+    }
+
+    function loadClipTrash(forceRefresh) {
+      if (clipTrashResponseCache !== null && !forceRefresh) {
+        renderClipTrash(clipTrashResponseCache);
+        return;
+      }
+      if (clipTrashResponseCache === null) {
+        clipTrashList.innerHTML = "<p class=\"favorite-results-empty\">Loading recently deleted items…</p>";
+      }
+      callAE("listClipTrash()", "", (response) => {
+        clipTrashResponseCache = response || "NO_TRASH";
+        if (!clipTrashModal.hidden) renderClipTrash(clipTrashResponseCache);
       });
     }
 
@@ -5414,7 +5966,7 @@
         const nextFavoriteRecords = [];
         response.split(/\r?\n/).filter(Boolean).forEach((line) => {
           const fields = line.split("\t");
-          if (fields.length !== 4 && fields.length !== 7 && fields.length !== 9 && fields.length !== 10 && fields.length !== 11 && fields.length !== 12 && fields.length !== 13 && fields.length !== 14 && fields.length !== 15 && fields.length !== 16 && fields.length !== 17 && fields.length !== 18 && fields.length !== 19) return;
+          if (fields.length < 4) return;
           try {
             const legacy = fields.length === 4;
             nextFavoriteRecords.push({
@@ -5437,19 +5989,18 @@
               clipId: fields.length >= 15 ? decodeURIComponent(fields[13]) : "",
               sourceWidth: fields.length >= 17 && fields[14] ? Number(decodeURIComponent(fields[14])) : NaN,
               sourceHeight: fields.length >= 17 && fields[15] ? Number(decodeURIComponent(fields[15])) : NaN,
-              footageMetadata: fields.length >= 19 && fields[16] ? JSON.parse(decodeURIComponent(fields[16])) : null,
-              sortOrder: fields.length === 19 && fields[17] !== "" ? Number(decodeURIComponent(fields[17])) : null,
-              sourceMissing: fields.length === 19
-                ? fields[18] === "1"
-                : fields.length === 18
-                ? fields[17] === "1"
-                : fields.length === 17
-                ? fields[16] === "1"
-                : fields.length === 15
-                ? fields[14] === "1"
-                : fields.length === 14
-                ? fields[13] === "1"
-                : (fields.length === 12 ? fields[11] === "1" : fields.length === 11 && fields[10] === "1")
+              footageMetadata: fields.length >= 17 && fields[16] ? JSON.parse(decodeURIComponent(fields[16])) : null,
+              sortOrder: fields.length >= 18 && fields[17] !== "" ? Number(decodeURIComponent(fields[17])) : null,
+              motionBlurEnabled: fields.length >= 19
+                ? (fields[18] === "1" ? true : (fields[18] === "0" ? false : null))
+                : null,
+              compMotionBlurEnabled: fields.length >= 20
+                ? (fields[19] === "1" ? true : (fields[19] === "0" ? false : null))
+                : null,
+              keyframes: fields.length >= 21 && fields[20]
+                ? JSON.parse(decodeURIComponent(fields[20]))
+                : null,
+              sourceMissing: fields[fields.length - 1] === "1"
             });
           } catch (error) {
             // Ignore malformed favorite entries.
@@ -5487,7 +6038,7 @@
           renderFavoriteClips();
           favoriteList.scrollTop = savedScrollTop;
           applyLibraryRenderMotion(libraryMotionSnapshot, Boolean(selectNewest || selectClipId), false);
-        });
+        }, false);
         if (!clipReorderModal.hidden) renderCollectionReorderList();
         if (onComplete) onComplete();
         const statusTone = statusMessage &&
@@ -5718,9 +6269,13 @@
       favoriteResultsMode = "clips";
       syncActiveExplorerTab();
       renderFavoriteClips();
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => scrollSelectedFavoriteIntoView(false));
-      });
+      refreshClipUsageCounts(() => {
+        renderFavoriteClips();
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => scrollFavoriteItemToTop(clipRecord.storageIndex));
+        });
+      }, false);
+      requestStoredPreview(clipRecord, () => {}, () => {});
       if (successMessage) setResult(successMessage, "success");
       return true;
     }
@@ -5749,7 +6304,7 @@
       const encodedFolderId = JSON.stringify(encodeURIComponent(destinationFolderId));
       const encodedCustomName = JSON.stringify(encodeURIComponent(saveClipNameInput.value.trim()));
       saveClipDialog.hidden = true;
-      callAE(`saveSelectedClipFavorite(${encodedFolderId}, ${saveClipPosition.checked}, ${saveClipScale.checked}, ${saveClipAudio.checked}, ${encodedCustomName})`, "Clip saved.", (response) => {
+      callAE(`saveSelectedClipFavorite(${encodedFolderId}, ${saveClipPosition.checked}, ${saveClipScale.checked}, ${saveClipAudio.checked}, ${encodedCustomName}, ${saveDefaultFootageOutpoint.checked})`, "Clip saved.", (response) => {
         if (response.indexOf("DUPLICATE_IN_POINT|") === 0) {
           const fields = response.split("|");
           let existingClipName = "an existing clip";
@@ -5818,7 +6373,7 @@
       const batch = pendingClipSaveBatch;
       const encodedFolderId = JSON.stringify(encodeURIComponent(batch.folderId));
       callAE(
-        `saveSelectedClipsToFolder(${encodedFolderId}, ${batch.savePosition}, ${batch.saveScale}, ${batch.saveAudio}, ${startAtIndex})`,
+        `saveSelectedClipsToFolder(${encodedFolderId}, ${batch.savePosition}, ${batch.saveScale}, ${batch.saveAudio}, ${startAtIndex}, ${batch.useFootageOutpoint})`,
         "",
         (response) => {
           const fields = String(response || "").split("|");
@@ -5909,6 +6464,7 @@
         savePosition: saveDefaultPosition.checked,
         saveScale: saveDefaultScale.checked,
         saveAudio: saveDefaultAudio.checked,
+        useFootageOutpoint: saveDefaultFootageOutpoint.checked,
         savedCount: 0,
         failures: [],
         lastSavedClipId: "",
@@ -5986,6 +6542,7 @@
           savePosition: saveDefaultPosition.checked,
           saveScale: saveDefaultScale.checked,
           saveAudio: saveDefaultAudio.checked,
+          useFootageOutpoint: saveDefaultFootageOutpoint.checked,
           savedCount: 0,
           failures: [],
           lastSavedClipId: "",
@@ -6115,6 +6672,7 @@
         }
         syncClipSortMenu();
         renderFavoriteClips();
+        resetFavoriteListScroll();
       }
     }
 
@@ -6154,6 +6712,7 @@
         }
         closeClipSortMenu(true);
         renderFavoriteClips();
+        resetFavoriteListScroll();
       });
     });
     clipSortMenu.addEventListener("keydown", (event) => {
@@ -6180,13 +6739,13 @@
 
     missingFootageButton.addEventListener("click", () => refreshFootageStatus(openMissingFootageList));
     document.getElementById("missing-footage-close").addEventListener("click", () => {
-      missingFootageModal.hidden = true;
+      closeMissingFootageList();
     });
     document.getElementById("missing-footage-done").addEventListener("click", () => {
-      missingFootageModal.hidden = true;
+      closeMissingFootageList();
     });
     missingFootageModal.addEventListener("click", (event) => {
-      if (event.target === missingFootageModal) missingFootageModal.hidden = true;
+      if (event.target === missingFootageModal) closeMissingFootageList();
     });
 
     clearLibrarySearch.addEventListener("click", () => {
@@ -7497,6 +8056,9 @@
           }
         }
         const importFolderName = importFocus.folderName || "the new collection";
+        const importMissingSources = Array.isArray(importFocus.missingSourcePaths)
+          ? Array.from(new Set(importFocus.missingSourcePaths))
+          : [];
         const message = `Imported ${added} clip(s) to "${importFolderName}". ${unlinked} footage source(s) still need relinking.`;
         refreshFavoriteFolders(() => {
           refreshFavorites(false, message, undefined, () => {
@@ -7532,9 +8094,14 @@
             }
             finishLibraryImport();
             if (added > 0) {
-              importSuccessConfirmationText.textContent = `Imported ${added} clip(s) to "${importFolderName}".`;
-              importSuccessConfirmation.hidden = false;
-              importSuccessOkButton.focus();
+              if (importMissingSources.length) {
+                pendingImportRelinkPaths = new Set(importMissingSources);
+                openMissingFootageList();
+              } else {
+                importSuccessConfirmationText.textContent = `Imported ${added} clip(s) to "${importFolderName}".`;
+                importSuccessConfirmation.hidden = false;
+                importSuccessOkButton.focus();
+              }
             }
           }, false, undefined, true, (errorMessage) => {
             finishLibraryImport();
@@ -7673,7 +8240,8 @@
         nextExplorerTabNumber = 2;
         renderExplorerTabs();
         renderFavoriteClips();
-        loadClipTrash();
+        clipTrashResponseCache = null;
+        loadClipTrash(true);
         refreshFavoriteFolders(() => refreshFavorites(false, "Library data permanently deleted."));
         settingsToggle.focus();
         }, finishDeleteFailure);
@@ -7757,7 +8325,8 @@
           [response, previewCleanupResult].filter(Boolean).join(" "),
           previewCleanupFailed ? "error" : "success"
         );
-        loadClipTrash();
+        clipTrashResponseCache = null;
+        loadClipTrash(true);
       });
     });
 
@@ -7822,7 +8391,7 @@
       } else if (!randomMarkerInsertDialog.hidden && !randomMarkerInsertRunButton.disabled) {
         if (!closeRandomMarkerSourcePicker()) randomMarkerInsertDialog.hidden = true;
       } else if (!missingFootageModal.hidden) {
-        missingFootageModal.hidden = true;
+        closeMissingFootageList();
       } else if (!saveClipDialog.hidden) {
         saveClipDialog.hidden = true;
       } else if (!renameDialog.hidden) {
@@ -7853,10 +8422,14 @@
       previewAutoplayState.textContent = previewAutoplay ? "On" : "Off";
       frameBlendingState.textContent = frameBlendingEnabled.checked ? "On" : "Off";
       mutedInsertState.textContent = mutedInsertEnabled.checked ? "On" : "Off";
+      saveKeyframesState.textContent = saveKeyframesEnabled.checked ? "On" : "Off";
+      insertKeyframesState.textContent = insertKeyframesEnabled.checked ? "On" : "Off";
       const mode = JSON.stringify(encodeURIComponent(frameBlendingEnabled.checked ? "PIXEL_MOTION" : "OFF"));
       const autoplay = JSON.stringify(encodeURIComponent(previewAutoplay ? "ON" : "OFF"));
       const mutedInsert = JSON.stringify(encodeURIComponent(mutedInsertEnabled.checked ? "ON" : "OFF"));
-      callAE(`saveClipSettings(${mode}, ${autoplay}, ${mutedInsert})`, "Settings saved.");
+      const saveKeyframes = JSON.stringify(encodeURIComponent(saveKeyframesEnabled.checked ? "ON" : "OFF"));
+      const insertKeyframes = JSON.stringify(encodeURIComponent(insertKeyframesEnabled.checked ? "ON" : "OFF"));
+      callAE(`saveClipSettings(${mode}, ${autoplay}, ${mutedInsert}, ${saveKeyframes}, ${insertKeyframes})`, "Settings saved.");
     }
 
     previewAutoplayToggle.addEventListener("change", () => {
@@ -7879,12 +8452,38 @@
     clipPreviewSizeSquare.addEventListener("click", () => saveClipPreviewFormat("square"));
     clipPreviewSizeLandscape.addEventListener("click", () => saveClipPreviewFormat("landscape"));
 
-    [saveDefaultPosition, saveDefaultScale, saveDefaultAudio].forEach((toggle) => {
+    [saveDefaultPosition, saveDefaultScale, saveDefaultAudio, saveDefaultFootageOutpoint].forEach((toggle) => {
       toggle.addEventListener("change", saveClipDefaults);
     });
 
     frameBlendingEnabled.addEventListener("change", saveSettings);
     mutedInsertEnabled.addEventListener("change", saveSettings);
+    saveKeyframesEnabled.addEventListener("change", saveSettings);
+    insertKeyframesEnabled.addEventListener("change", saveSettings);
+
+    const checkForUpdatesButton = document.getElementById("check-for-updates-button");
+    if (checkForUpdatesButton) {
+      checkForUpdatesButton.addEventListener("click", () => {
+        checkForUpdatesButton.disabled = true;
+        checkForUpdatesButton.textContent = "Checking...";
+        if (typeof window.SceneKeeperCheckForUpdates === "function") {
+          window.SceneKeeperCheckForUpdates();
+        }
+        window.setTimeout(() => {
+          checkForUpdatesButton.disabled = false;
+          checkForUpdatesButton.textContent = "Check";
+        }, 1200);
+      });
+    }
+
+    const restartExtensionButton = document.getElementById("restart-extension-button");
+    if (restartExtensionButton) {
+      restartExtensionButton.addEventListener("click", () => {
+        restartExtensionButton.disabled = true;
+        restartExtensionButton.textContent = "Restarting...";
+        window.setTimeout(() => window.location.reload(), 80);
+      });
+    }
 
     cancelDeleteButton.addEventListener("click", () => {
       hideDeleteConfirmation();
@@ -7965,7 +8564,9 @@
       });
     });
 
-    refreshFavorites(false);
+    refreshFavorites(false, "", undefined, () => {
+      maybePromptPreviewUpgrade();
+    }, true);
     refreshFavoriteFolders(showExplorerRestoreDialog);
     callAE("createSceneKeeperBackup(true)", "");
     window.setInterval(() => {
@@ -7994,9 +8595,13 @@
       hoverPreviewEnabled = previewAutoplay;
       previewAutoplayToggle.checked = previewAutoplay;
       mutedInsertEnabled.checked = (values[2] || "OFF") === "ON";
+      saveKeyframesEnabled.checked = (values[3] || "ON") === "ON";
+      insertKeyframesEnabled.checked = (values[4] || "ON") === "ON";
       previewAutoplayState.textContent = previewAutoplay ? "On" : "Off";
       frameBlendingState.textContent = frameBlendingEnabled.checked ? "On" : "Off";
       mutedInsertState.textContent = mutedInsertEnabled.checked ? "On" : "Off";
+      saveKeyframesState.textContent = saveKeyframesEnabled.checked ? "On" : "Off";
+      insertKeyframesState.textContent = insertKeyframesEnabled.checked ? "On" : "Off";
     });
 
     function maybeStartFirstRunGuidedTutorial() {

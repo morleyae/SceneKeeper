@@ -156,6 +156,41 @@ var clipTrashSequence = 0;
 var clipRecordSequence = 0;
 var sceneKeeperDataFolderCache = null;
 var sceneKeeperDataFolderError = "";
+var sceneProjectFootageCacheProject = null;
+var sceneProjectFootageCacheItemCount = -1;
+var sceneProjectFootageByPath = {};
+
+function sceneNormalizeFootagePath(path) {
+    return String(path || "").replace(/\\/g, "/").toLowerCase();
+}
+
+function sceneProjectFootageForPath(path) {
+    var projectItemCount = app.project ? app.project.numItems : 0;
+    if (sceneProjectFootageCacheProject !== app.project || sceneProjectFootageCacheItemCount !== projectItemCount) {
+        sceneProjectFootageCacheProject = app.project;
+        sceneProjectFootageCacheItemCount = projectItemCount;
+        sceneProjectFootageByPath = {};
+    }
+    var key = "$" + sceneNormalizeFootagePath(path);
+    var cached = sceneProjectFootageByPath[key];
+    if (cached) {
+        try {
+            if (cached.mainSource.file.fsName && sceneNormalizeFootagePath(cached.mainSource.file.fsName) === key.substring(1)) return cached;
+        } catch (cachedSourceError) {}
+        delete sceneProjectFootageByPath[key];
+    }
+    for (var itemIndex = 1; itemIndex <= projectItemCount; itemIndex++) {
+        var item = app.project.item(itemIndex);
+        if (!(item instanceof FootageItem) || !(item.mainSource instanceof FileSource)) continue;
+        try {
+            var itemPath = item.mainSource.file.fsName;
+            var itemKey = "$" + sceneNormalizeFootagePath(itemPath);
+            if (!sceneProjectFootageByPath[itemKey]) sceneProjectFootageByPath[itemKey] = item;
+            if (itemKey === key) return item;
+        } catch (sourceError) {}
+    }
+    return null;
+}
 
 function sceneKeeperFolderIsWritable(folder) {
     if (!folder) return false;
@@ -333,7 +368,7 @@ function decodeClipFavoriteRecords(contents) {
             continue;
         }
         var fields = lines[i].split("\t");
-        if (fields.length !== 4 && fields.length !== 7 && fields.length !== 9 && fields.length !== 10 && fields.length !== 11 && fields.length !== 13 && fields.length !== 14 && fields.length !== 16 && fields.length !== 17 && fields.length !== 18) {
+        if (fields.length !== 4 && fields.length !== 7 && fields.length !== 9 && fields.length !== 10 && fields.length !== 11 && fields.length !== 13 && fields.length !== 14 && fields.length !== 16 && fields.length !== 17 && fields.length !== 18 && fields.length !== 19 && fields.length !== 20 && fields.length !== 21) {
             continue;
         }
         try {
@@ -375,8 +410,17 @@ function decodeClipFavoriteRecords(contents) {
                     sourceWidth: fields.length >= 16 ? parseFloat(decodeURIComponent(fields[14])) : null,
                     sourceHeight: fields.length >= 16 ? parseFloat(decodeURIComponent(fields[15])) : null,
                     footageMetadata: fields.length >= 17 ? parseClipFootageMetadata(decodeURIComponent(fields[16])) : null,
-                    sortOrder: fields.length === 18 && decodeURIComponent(fields[17]) !== ""
+                    sortOrder: fields.length >= 18 && decodeURIComponent(fields[17]) !== ""
                         ? parseInt(decodeURIComponent(fields[17]), 10)
+                        : null,
+                    motionBlurEnabled: fields.length >= 19
+                        ? decodeURIComponent(fields[18]) === "1"
+                        : null,
+                    compMotionBlurEnabled: fields.length >= 20
+                        ? decodeURIComponent(fields[19]) === "1"
+                        : null,
+                    keyframes: fields.length >= 21
+                        ? sceneDecodeClipKeyframes(decodeURIComponent(fields[20]))
                         : null
                 });
             }
@@ -725,9 +769,40 @@ function listClipTrash() {
     var lines = [];
     for (var i = 0; i < records.length; i++) {
         if (records[i].type === "folder") {
-            lines.push("F\t" + encodeURIComponent(JSON.stringify(records[i])));
+            var folderClips = records[i].clips || [];
+            var previewRecords = [];
+            for (var folderClipIndex = 0; folderClipIndex < folderClips.length; folderClipIndex++) {
+                var folderClip = folderClips[folderClipIndex];
+                previewRecords.push({
+                    sourcePath: folderClip.sourcePath,
+                    sourceIn: folderClip.sourceIn,
+                    sourceOut: folderClip.sourceOut,
+                    keyframes: folderClip.keyframes,
+                    motionBlurEnabled: folderClip.motionBlurEnabled === true
+                });
+            }
+            lines.push("F2\t" + encodeURIComponent(JSON.stringify({
+                name: records[i].folder ? records[i].folder.name : "Folder",
+                parentId: records[i].folder ? records[i].folder.parentId || "" : "",
+                clipCount: folderClips.length,
+                folderCount: Math.max(0, (records[i].folders || []).length - 1),
+                previewRecords: previewRecords
+            })));
         } else if (records[i].type === "clips" && records[i].clips instanceof Array) {
-            lines.push("B\t" + encodeURIComponent(JSON.stringify(records[i])));
+            var batchClips = records[i].clips;
+            var batchPreviewRecords = [];
+            for (var batchClipIndex = 0; batchClipIndex < batchClips.length; batchClipIndex++) {
+                var batchClip = batchClips[batchClipIndex];
+                batchPreviewRecords.push({
+                    sourcePath: batchClip.sourcePath,
+                    sourceIn: batchClip.sourceIn,
+                    sourceOut: batchClip.sourceOut,
+                    folderId: batchClip.folderId || "",
+                    keyframes: batchClip.keyframes,
+                    motionBlurEnabled: batchClip.motionBlurEnabled === true
+                });
+            }
+            lines.push("B2\t" + encodeURIComponent(JSON.stringify({ clips: batchPreviewRecords })));
         } else if (records[i].type === "clip" && records[i].record) {
             lines.push("C\t" + encodeURIComponent(records[i].trashId) + "\t" +
                 encodeURIComponent(records[i].folderName || "") + "\t" +
@@ -758,7 +833,10 @@ function encodeClipFavoriteRecord(record) {
         encodeField(record.sourceWidth === null || record.sourceWidth === undefined ? "" : record.sourceWidth.toString()) + "\t" +
         encodeField(record.sourceHeight === null || record.sourceHeight === undefined ? "" : record.sourceHeight.toString()) + "\t" +
         encodeField(record.footageMetadata ? JSON.stringify(record.footageMetadata) : "") + "\t" +
-        encodeField(typeof record.sortOrder === "number" && !isNaN(record.sortOrder) ? record.sortOrder.toString() : "");
+        encodeField(typeof record.sortOrder === "number" && !isNaN(record.sortOrder) ? record.sortOrder.toString() : "") + "\t" +
+        encodeField(record.motionBlurEnabled === true ? "1" : (record.motionBlurEnabled === false ? "0" : "")) + "\t" +
+        encodeField(record.compMotionBlurEnabled === true ? "1" : (record.compMotionBlurEnabled === false ? "0" : "")) + "\t" +
+        encodeField(record.keyframes ? JSON.stringify(record.keyframes) : "");
 }
 
 function isClipFavoriteNameTakenInFolder(records, name, folderId, excludedIndex) {
@@ -1367,7 +1445,7 @@ function runClipLibraryAction(encodedCommand) {
     var after = getClipLibrarySnapshot();
     if (!clipLibrarySnapshotsMatch(before, after)) {
         pushClipToolUndoAction({ type: "library", snapshot: before, description: result });
-        createSceneKeeperBackup();
+        createSceneKeeperBackup(true);
     }
     return result;
 }
@@ -1579,17 +1657,39 @@ function sceneKeeperGetClipFavoriteUsageV2() {
 
     var usageCounts = {};
     var visitedComps = {};
+    var recordsById = {};
+    for (var lookupIndex = 0; lookupIndex < records.length; lookupIndex++) {
+        var lookupId = String(records[lookupIndex].clipId || "");
+        if (lookupId) recordsById["$" + lookupId] = records[lookupIndex];
+    }
 
     function countRecord(record, layer, comp) {
         if (!record || !layer) return;
         var clipId = String(record.clipId || "");
         if (!clipId) return;
 
+        var layerSourcePath = "";
+        try {
+            if (!(layer.source instanceof FootageItem) || !(layer.source.mainSource instanceof FileSource)) return;
+            layerSourcePath = String(layer.source.mainSource.file.fsName || "").replace(/\\/g, "/").toLowerCase();
+        } catch (sourcePathError) { return; }
+        if (layerSourcePath !== String(record.sourcePath || "").replace(/\\/g, "/").toLowerCase()) return;
+
         var savedSourceIn = Number(record.sourceIn);
+        var savedSourceOut = Number(record.sourceOut);
         var currentSourceIn = Number(layer.inPoint) - Number(layer.startTime);
-        var frameRate = comp && Number(comp.frameRate) > 0 ? Number(comp.frameRate) : 30;
-        var inPointTolerance = 200 / frameRate;
-        if (!isNaN(savedSourceIn) && !isNaN(currentSourceIn) && Math.abs(currentSourceIn - savedSourceIn) > inPointTolerance) {
+        var currentSourceOut = Number(layer.outPoint) - Number(layer.startTime);
+        var frameTolerance = CLIP_TIMESTAMP_MATCH_TOLERANCE;
+        var layerInPoint = Number(layer.inPoint);
+        var layerOutPoint = Number(layer.outPoint);
+        var compDuration = Number(comp && comp.duration);
+        if (isNaN(savedSourceIn) || isNaN(savedSourceOut) || isNaN(currentSourceIn) || isNaN(currentSourceOut) ||
+            isNaN(layerInPoint) || isNaN(layerOutPoint) || isNaN(compDuration)) {
+            return;
+        }
+        if (Math.abs(currentSourceIn - savedSourceIn) > frameTolerance ||
+            currentSourceOut <= savedSourceIn || currentSourceOut > savedSourceOut + frameTolerance ||
+            layerOutPoint <= 0 || layerInPoint >= compDuration) {
             return;
         }
 
@@ -1597,17 +1697,32 @@ function sceneKeeperGetClipFavoriteUsageV2() {
         usageCounts[clipId]++;
     }
 
-    for (var compIndex = 1; compIndex <= app.project.numItems; compIndex++) {
-        var comp = app.project.item(compIndex);
-        if (!(comp instanceof CompItem)) continue;
-        var compKey = "$" + compIndex;
-        if (visitedComps[compKey]) continue;
+    function countComposition(comp) {
+        var compKey = "$" + String(comp.id);
+        if (visitedComps[compKey]) return;
         visitedComps[compKey] = true;
 
         for (var layerIndex = 1; layerIndex <= comp.numLayers; layerIndex++) {
             var layer = comp.layer(layerIndex);
-            countRecord(sceneClipRecordForLayer(layer, records), layer, comp);
+            if (layer.source instanceof CompItem) {
+                countComposition(layer.source);
+                continue;
+            }
+            var savedClipIds = sceneClipSavedIdsFromComment(layer.comment);
+            if (savedClipIds.length) {
+                for (var savedIdIndex = 0; savedIdIndex < savedClipIds.length; savedIdIndex++) {
+                    countRecord(recordsById["$" + String(savedClipIds[savedIdIndex])], layer, comp);
+                }
+            } else {
+                countRecord(sceneClipRecordForLayer(layer, records), layer, comp);
+            }
         }
+    }
+
+    for (var compIndex = 1; compIndex <= app.project.numItems; compIndex++) {
+        var comp = app.project.item(compIndex);
+        if (!(comp instanceof CompItem)) continue;
+        countComposition(comp);
     }
 
     var lines = [];
@@ -1645,45 +1760,46 @@ function getClipSettingsFile() {
     return new File(folder.fsName + "/settings.txt");
 }
 
-function getClipFrameBlendingMode() {
+function readClipSettingsValues() {
     var file = getClipSettingsFile();
-    if (!file || !file.exists || !file.open("r")) {
-        return "PIXEL_MOTION";
-    }
-    var settings = file.read().split(/[\r\n]+/);
+    if (!file || !file.exists || !file.open("r")) return ["PIXEL_MOTION", "ON", "OFF", "ON", "ON"];
+    var contents = file.read();
     file.close();
-    var mode = settings[0];
-    if (mode !== "PIXEL_MOTION" && mode !== "FRAME_MIX" && mode !== "OFF") {
-        return "PIXEL_MOTION";
-    }
-    return mode;
+    var settings = contents.split(/[\r\n]+/);
+    return [
+        settings[0] === "FRAME_MIX" || settings[0] === "OFF" ? settings[0] : "PIXEL_MOTION",
+        settings.length > 1 && settings[1] === "OFF" ? "OFF" : "ON",
+        settings.length > 2 && settings[2] === "ON" ? "ON" : "OFF",
+        settings.length > 3 && settings[3] === "OFF" ? "OFF" : "ON",
+        settings.length > 4 && settings[4] === "OFF" ? "OFF" : "ON"
+    ];
+}
+
+function getClipFrameBlendingMode() {
+    return readClipSettingsValues()[0];
 }
 
 function getClipPreviewAutoplay() {
-    var file = getClipSettingsFile();
-    if (!file || !file.exists || !file.open("r")) {
-        return "ON";
-    }
-    var settings = file.read().split(/[\r\n]+/);
-    file.close();
-    return settings.length > 1 && settings[1] === "OFF" ? "OFF" : "ON";
+    return readClipSettingsValues()[1];
+}
+
+function getClipSaveKeyframes() {
+    return readClipSettingsValues()[3] !== "OFF";
+}
+
+function getClipInsertKeyframes() {
+    return readClipSettingsValues()[4] !== "OFF";
 }
 
 function getClipMutedInsert() {
-    var file = getClipSettingsFile();
-    if (!file || !file.exists || !file.open("r")) {
-        return "OFF";
-    }
-    var settings = file.read().split(/[\r\n]+/);
-    file.close();
-    return settings.length > 2 && settings[2] === "ON" ? "ON" : "OFF";
+    return readClipSettingsValues()[2];
 }
 
 function getClipSettings() {
-    return getClipFrameBlendingMode() + "|" + getClipPreviewAutoplay() + "|" + getClipMutedInsert();
+    return readClipSettingsValues().join("|");
 }
 
-function writeClipSettings(mode, previewAutoplay, mutedInsert) {
+function writeClipSettings(mode, previewAutoplay, mutedInsert, saveKeyframes, insertKeyframes) {
     var file = getClipSettingsFile();
     if (!file) {
         return false;
@@ -1693,7 +1809,7 @@ function writeClipSettings(mode, previewAutoplay, mutedInsert) {
         return false;
     }
     try {
-        file.write(mode + "\n" + previewAutoplay + "\n" + mutedInsert);
+        file.write(mode + "\n" + previewAutoplay + "\n" + mutedInsert + "\n" + (saveKeyframes || "ON") + "\n" + (insertKeyframes || "ON"));
     } catch (e) {
         file.close();
         return false;
@@ -1702,10 +1818,12 @@ function writeClipSettings(mode, previewAutoplay, mutedInsert) {
     return true;
 }
 
-function saveClipSettings(encodedMode, encodedPreviewAutoplay, encodedMutedInsert) {
+function saveClipSettings(encodedMode, encodedPreviewAutoplay, encodedMutedInsert, encodedSaveKeyframes, encodedInsertKeyframes) {
     var mode = decodeURIComponent(encodedMode || "");
     var previewAutoplay = decodeURIComponent(encodedPreviewAutoplay || "");
     var mutedInsert = decodeURIComponent(encodedMutedInsert || "OFF");
+    var saveKeyframes = decodeURIComponent(encodedSaveKeyframes || "ON");
+    var insertKeyframes = decodeURIComponent(encodedInsertKeyframes || "ON");
     if (mode !== "PIXEL_MOTION" && mode !== "OFF") {
         return "ERROR: Unsupported frame blending setting.";
     }
@@ -1715,7 +1833,13 @@ function saveClipSettings(encodedMode, encodedPreviewAutoplay, encodedMutedInser
     if (mutedInsert !== "ON" && mutedInsert !== "OFF") {
         return "ERROR: Unsupported muted insert setting.";
     }
-    if (!writeClipSettings(mode, previewAutoplay, mutedInsert)) {
+    if (saveKeyframes !== "ON" && saveKeyframes !== "OFF") {
+        return "ERROR: Unsupported save-keyframes setting.";
+    }
+    if (insertKeyframes !== "ON" && insertKeyframes !== "OFF") {
+        return "ERROR: Unsupported insert-keyframes setting.";
+    }
+    if (!writeClipSettings(mode, previewAutoplay, mutedInsert, saveKeyframes, insertKeyframes)) {
         return "ERROR: Could not save settings.";
     }
     return "Settings saved.";
@@ -1726,7 +1850,7 @@ function saveClipFrameBlendingMode(mode) {
     if (mode !== "PIXEL_MOTION" && mode !== "FRAME_MIX" && mode !== "OFF") {
         return "ERROR: Unsupported frame blending mode.";
     }
-    if (!writeClipSettings(mode, getClipPreviewAutoplay())) {
+    if (!writeClipSettings(mode, getClipPreviewAutoplay(), getClipMutedInsert(), getClipSaveKeyframes() ? "ON" : "OFF", getClipInsertKeyframes() ? "ON" : "OFF")) {
         return "ERROR: Could not save settings.";
     }
     return "Frame blending setting saved.";
@@ -2218,8 +2342,8 @@ function importClipFavorites() {
     }
     var unlinked = [];
     var checkedSourcePaths = {};
-    for (var u = 0; u < existingRecords.length; u++) {
-        var existingSourcePath = existingRecords[u].sourcePath;
+    for (var u = 0; u < importedClipIndices.length; u++) {
+        var existingSourcePath = existingRecords[importedClipIndices[u]].sourcePath;
         var checkedPathKey = "$" + JSON.stringify(existingSourcePath);
         if (checkedSourcePaths[checkedPathKey]) continue;
         checkedSourcePaths[checkedPathKey] = true;
@@ -2228,7 +2352,8 @@ function importClipFavorites() {
     var importFocus = {
         folderIds: [importRootId],
         folderName: importFolderName,
-        storageIndex: importedClipIndices.length ? importedClipIndices[0] : null
+        storageIndex: importedClipIndices.length ? importedClipIndices[0] : null,
+        missingSourcePaths: unlinked
     };
     return "IMPORT_DONE|" + added + "|" + unlinked.length + "|" + encodeURIComponent(JSON.stringify(importFocus));
 }
@@ -2394,7 +2519,7 @@ function cancelClipFavoriteCapture() {
     return "Clip selection cleared.";
 }
 
-function saveSelectedClipFavorite(encodedFolderId, savePosition, saveScale, saveAudioState, encodedCustomName) {
+function saveSelectedClipFavorite(encodedFolderId, savePosition, saveScale, saveAudioState, encodedCustomName, useFootageOutpoint) {
     if (savePosition === undefined) {
         savePosition = true;
     }
@@ -2472,8 +2597,10 @@ function saveSelectedClipFavorite(encodedFolderId, savePosition, saveScale, save
         return "ERROR: The footage file could not be found.";
     }
     var sourceIn = layer.inPoint - layer.startTime;
-    var sourceOut = layer.outPoint - layer.startTime;
     var sourceDuration = Number(layer.source.duration);
+    var sourceOut = useFootageOutpoint === true
+        ? sourceDuration
+        : layer.outPoint - layer.startTime;
     var sourceFrameDuration = Number(layer.source.frameDuration);
     var compFrameDuration = Number(comp.frameDuration);
     var boundaryTolerance = Math.max(
@@ -2517,7 +2644,10 @@ function saveSelectedClipFavorite(encodedFolderId, savePosition, saveScale, save
         compHeight: comp.height,
         sourceWidth: layer.source.width,
         sourceHeight: layer.source.height,
-        clipId: getClipRecordId()
+        clipId: getClipRecordId(),
+        motionBlurEnabled: layer.motionBlur === true,
+        compMotionBlurEnabled: comp.motionBlur === true,
+        keyframes: getClipSaveKeyframes() ? sceneCaptureClipKeyframes(layer, comp, sourceIn, sourceOut) : null
     };
 
     for (var footageMetadataIndex = 0; footageMetadataIndex < records.length; footageMetadataIndex++) {
@@ -2547,7 +2677,7 @@ function saveSelectedClipFavorite(encodedFolderId, savePosition, saveScale, save
         return "ERROR: A clip with this name already exists in this folder.";
     }
     if (matchingDuplicateIndex >= 0) {
-        pendingClipFavoriteDuplicateSave = { record: newRecord };
+        pendingClipFavoriteDuplicateSave = { record: newRecord, comp: comp, layer: layer };
         pendingClipFavoriteCapture = null;
         return "DUPLICATE_IN_POINT|" + encodeURIComponent(records[matchingDuplicateIndex].displayName) + "|" + sourceIn.toFixed(4);
     }
@@ -2557,6 +2687,7 @@ function saveSelectedClipFavorite(encodedFolderId, savePosition, saveScale, save
     if (!writeClipFavoriteRecords(records)) {
         return "ERROR: Could not save the clip. " + (sceneKeeperDataFolderError || "Check that the SceneKeeper data folder is writable.");
     }
+    sceneTagSavedClipFavoriteLayer(layer, comp, newRecord);
     lastClipFavoriteSavedId = newRecord.clipId;
     lastClipFavoriteSavedRecord = newRecord;
     pendingClipFavoriteCapture = null;
@@ -2567,7 +2698,8 @@ function confirmClipFavoriteDuplicateSave() {
     if (!pendingClipFavoriteDuplicateSave || !pendingClipFavoriteDuplicateSave.record) {
         return "ERROR: No duplicate clip save is pending.";
     }
-    var record = pendingClipFavoriteDuplicateSave.record;
+    var pendingSave = pendingClipFavoriteDuplicateSave;
+    var record = pendingSave.record;
     pendingClipFavoriteDuplicateSave = null;
     var records = activeClipLibraryActionSnapshot
         ? activeClipLibraryActionSnapshot.favorites.slice(0)
@@ -2579,6 +2711,7 @@ function confirmClipFavoriteDuplicateSave() {
     if (!writeClipFavoriteRecords(records)) {
         return "ERROR: Could not save the clip. " + (sceneKeeperDataFolderError || "Check that the SceneKeeper data folder is writable.");
     }
+    sceneTagSavedClipFavoriteLayer(pendingSave.layer, pendingSave.comp, record);
     lastClipFavoriteSavedId = record.clipId;
     lastClipFavoriteSavedRecord = record;
     return "DUPLICATE_SAVED|" + encodeURIComponent(record.clipId) + "|" + encodeURIComponent(record.displayName) + "|CLIP_RECORD|" + encodeURIComponent(JSON.stringify(record));
@@ -2590,7 +2723,7 @@ function cancelClipFavoriteDuplicateSave() {
     return "DUPLICATE_CANCELED";
 }
 
-function saveSelectedClipsToFolder(encodedFolderId, savePosition, saveScale, saveAudioState, startAtIndex) {
+function saveSelectedClipsToFolder(encodedFolderId, savePosition, saveScale, saveAudioState, startAtIndex, useFootageOutpoint) {
     var comp = getActiveComp();
     if (!comp) return "ERROR: Select footage clips in an active composition first.";
     var folderId;
@@ -2627,7 +2760,7 @@ function saveSelectedClipsToFolder(encodedFolderId, savePosition, saveScale, sav
         var result;
         try {
             result = saveSelectedClipFavorite(
-                encodeURIComponent(folderId), shouldSavePosition, shouldSaveScale, shouldSaveAudio, "");
+                encodeURIComponent(folderId), shouldSavePosition, shouldSaveScale, shouldSaveAudio, "", useFootageOutpoint === true);
             if (result.indexOf("DUPLICATE_IN_POINT|") === 0) {
                 var duplicateFields = result.split("|");
                 pendingClipFavoriteCapture = null;
@@ -2732,7 +2865,7 @@ function reorderClipFavorites(encodedClipIds) {
     return "Clip order updated.";
 }
 
-function updateClipFavorite(index, encodedSourceIn, encodedSourceOut, encodedPositionX, encodedPositionY, encodedScaleX, encodedScaleY, encodedAudioEnabled, encodedDisplayName) {
+function updateClipFavorite(index, encodedSourceIn, encodedSourceOut, encodedPositionX, encodedPositionY, encodedScaleX, encodedScaleY, encodedAudioEnabled, encodedMotionBlurEnabled, encodedDisplayName) {
     var records = readClipFavoriteRecords();
     index = parseInt(index, 10);
     if (isNaN(index) || index < 0 || index >= records.length) {
@@ -2757,6 +2890,17 @@ function updateClipFavorite(index, encodedSourceIn, encodedSourceOut, encodedPos
         return { valid: true, value: number };
     }
 
+    var positionLocked = sceneClipHasPositionKeyframes(records[index]);
+    var scaleLocked = sceneClipHasScaleKeyframes(records[index]);
+    if (positionLocked) {
+        encodedPositionX = encodeURIComponent(records[index].positionX === null || records[index].positionX === undefined ? "" : records[index].positionX.toString());
+        encodedPositionY = encodeURIComponent(records[index].positionY === null || records[index].positionY === undefined ? "" : records[index].positionY.toString());
+    }
+    if (scaleLocked) {
+        encodedScaleX = encodeURIComponent(records[index].scaleX === null || records[index].scaleX === undefined ? "" : records[index].scaleX.toString());
+        encodedScaleY = encodeURIComponent(records[index].scaleY === null || records[index].scaleY === undefined ? "" : records[index].scaleY.toString());
+    }
+
     var positionX = parseOptionalNumber(encodedPositionX, "X position");
     var positionY = parseOptionalNumber(encodedPositionY, "Y position");
     var scaleX = parseOptionalNumber(encodedScaleX, "X scale");
@@ -2774,6 +2918,11 @@ function updateClipFavorite(index, encodedSourceIn, encodedSourceOut, encodedPos
     var audioValue = decodeURIComponent(encodedAudioEnabled || "");
     if (audioValue !== "" && audioValue !== "1" && audioValue !== "0") {
         return "ERROR: Select a valid audio state.";
+    }
+
+    var motionBlurValue = decodeURIComponent(encodedMotionBlurEnabled || "");
+    if (motionBlurValue !== "" && motionBlurValue !== "1" && motionBlurValue !== "0") {
+        return "ERROR: Select a valid Motion Blur state.";
     }
 
     var displayName = null;
@@ -2805,11 +2954,16 @@ function updateClipFavorite(index, encodedSourceIn, encodedSourceOut, encodedPos
 
     record.sourceIn = sourceIn;
     record.sourceOut = sourceOut;
-    record.positionX = positionX.value;
-    record.positionY = positionY.value;
+    if (!sceneClipHasPositionKeyframes(record)) {
+        record.positionX = positionX.value;
+        record.positionY = positionY.value;
+    }
     record.scaleX = scaleX.value;
     record.scaleY = scaleY.value;
     record.audioEnabled = audioValue === "" ? null : audioValue === "1";
+    if (motionBlurValue !== "") {
+        record.motionBlurEnabled = motionBlurValue === "1";
+    }
     if (displayName !== null) {
         record.displayName = displayName;
     }
@@ -3197,26 +3351,17 @@ function sceneKeeperInsertClipFavoriteRecordV2(comp, record, placement) {
         return "ERROR: Footage file not found: " + record.sourcePath + ". Use Relink Selected Footage in Saved Clips.";
     }
 
-    var sourceItem = null;
+    var sourceItem = sceneProjectFootageForPath(sourceFile.fsName);
     var importedSourceItem = false;
-    for (var i = 1; i <= app.project.numItems; i++) {
-        var item = app.project.item(i);
-        if (!(item instanceof FootageItem) || !(item.mainSource instanceof FileSource)) {
-            continue;
-        }
-        try {
-            if (item.mainSource.file.fsName === sourceFile.fsName) {
-                sourceItem = item;
-                break;
-            }
-        } catch (e) {
-            // Continue searching project footage.
-        }
-    }
     if (!sourceItem) {
         try {
             sourceItem = app.project.importFile(new ImportOptions(sourceFile));
             importedSourceItem = Boolean(sourceItem);
+            if (sourceItem) {
+                sceneProjectFootageByPath["$" + sceneNormalizeFootagePath(sourceFile.fsName)] = sourceItem;
+                sceneProjectFootageCacheProject = app.project;
+                sceneProjectFootageCacheItemCount = app.project.numItems;
+            }
         } catch (e) {
             return "ERROR: Could not import footage: " + e.toString();
         }
@@ -3261,8 +3406,9 @@ function sceneKeeperInsertClipFavoriteRecordV2(comp, record, placement) {
     var selectedLayer = placement && placement.insertAboveSelectedLayer && comp.selectedLayers && comp.selectedLayers.length
         ? comp.selectedLayers[0]
         : null;
-    var blendingMode = getClipFrameBlendingMode();
-    var mutedInsert = getClipMutedInsert() === "ON";
+    var insertSettings = readClipSettingsValues();
+    var blendingMode = insertSettings[0];
+    var mutedInsert = insertSettings[2] === "ON";
     var managesUndoGroup = !(placement && placement.joinUndoGroup === false);
     if (managesUndoGroup) {
         app.beginUndoGroup("SceneKeeper - Insert Clip");
@@ -3284,6 +3430,19 @@ function sceneKeeperInsertClipFavoriteRecordV2(comp, record, placement) {
             layer.audioEnabled = false;
         } else if (record.audioEnabled !== null && record.audioEnabled !== undefined) {
             layer.audioEnabled = record.audioEnabled;
+        }
+        if (record.compMotionBlurEnabled !== null && record.compMotionBlurEnabled !== undefined) {
+            comp.motionBlur = record.compMotionBlurEnabled;
+        }
+        if (record.motionBlurEnabled !== null && record.motionBlurEnabled !== undefined) {
+            layer.motionBlur = record.motionBlurEnabled;
+        }
+        if (insertSettings[4] !== "OFF" && record.keyframes) {
+            try {
+                sceneApplyClipKeyframes(layer, record.keyframes, insertionTime);
+            } catch (keyframeRestoreError) {
+                // Keyframe restore is optional; clip insertion must continue.
+            }
         }
         if (blendingMode === "PIXEL_MOTION") {
             comp.frameBlending = true;
@@ -4066,9 +4225,255 @@ function sceneLayerContainsReplaceableClip(layer, visited) {
     return false;
 }
 
+function sceneClipHasPropertyKeyframes(record, propertyName) {
+    if (!record || !record.keyframes || !(record.keyframes.properties instanceof Array)) return false;
+    var normalizedName = String(propertyName).toLowerCase().replace(/[^a-z]/g, "");
+    for (var propertyIndex = 0; propertyIndex < record.keyframes.properties.length; propertyIndex++) {
+        var property = record.keyframes.properties[propertyIndex] || {};
+        var matchName = String(property.matchName || "").toLowerCase().replace(/[^a-z]/g, "");
+        if (matchName.indexOf(normalizedName) >= 0) return true;
+    }
+    return false;
+}
+
+function sceneClipHasPositionKeyframes(record) {
+    return sceneClipHasPropertyKeyframes(record, "position");
+}
+
+function sceneClipHasScaleKeyframes(record) {
+    return sceneClipHasPropertyKeyframes(record, "scale");
+}
+
+function getClipFavoriteKeyframeLocks(index) {
+    var records = readClipFavoriteRecords();
+    index = parseInt(index, 10);
+    if (isNaN(index) || index < 0 || index >= records.length) {
+        return "0|0|0";
+    }
+    var record = records[index];
+    return (sceneClipHasPositionKeyframes(record) ? "1" : "0") + "|" +
+        (sceneClipHasScaleKeyframes(record) ? "1" : "0") + "|" +
+        (record.keyframes ? "1" : "0");
+}
+
+function removeClipFavoriteKeyframes(index) {
+    var records = readClipFavoriteRecords();
+    index = parseInt(index, 10);
+    if (isNaN(index) || index < 0 || index >= records.length) {
+        return "ERROR: Select a clip to remove keyframes.";
+    }
+    var record = records[index];
+    record.keyframes = null;
+    if (!writeClipFavoriteRecords(records)) {
+        return "ERROR: Could not remove the saved keyframes.";
+    }
+    return "Removed all saved keyframes from: " + record.displayName;
+}
+
+function renderClipFavoriteKeyframePreview(index, encodedOutputPath) {
+    var records = readClipFavoriteRecords();
+    index = parseInt(index, 10);
+    if (isNaN(index) || index < 0 || index >= records.length) {
+        return "ERROR: Clip record not found.";
+    }
+    var record = records[index];
+    if (!record.keyframes) return "ERROR: Clip has no saved keyframes.";
+
+    var sourceItem = sceneProjectFootageForPath(record.sourcePath);
+    if (!sourceItem) {
+        var sourceFile = new File(record.sourcePath);
+        if (!sourceFile.exists) return "ERROR: Original footage is offline.";
+        try {
+            sourceItem = app.project.importFile(new ImportOptions(sourceFile));
+            if (sourceItem) {
+                sceneProjectFootageByPath["$" + sceneNormalizeFootagePath(record.sourcePath)] = sourceItem;
+                sceneProjectFootageCacheProject = app.project;
+                sceneProjectFootageCacheItemCount = app.project.numItems;
+            }
+        } catch (importError) {
+            return "ERROR: Could not import footage for keyframe preview.";
+        }
+    }
+
+    var duration = Math.max(0.04, record.sourceOut - record.sourceIn);
+    var width = record.compWidth > 0 ? record.compWidth : 960;
+    var height = record.compHeight > 0 ? record.compHeight : 540;
+    var frameDuration = sourceItem.frameDuration > 0 ? sourceItem.frameDuration : 1 / 30;
+    var outputPath = decodeURIComponent(encodedOutputPath || "");
+    if (!outputPath) return "ERROR: Preview output path is missing.";
+
+    var previewComp = null;
+    var renderItem = null;
+    app.beginUndoGroup("SceneKeeper - Render Keyframe Preview");
+    try {
+        previewComp = app.project.items.addComp("SceneKeeper Keyframe Preview", width, height, 1, duration, 1 / frameDuration);
+        var layer = previewComp.layers.add(sourceItem);
+        layer.startTime = -record.sourceIn;
+        layer.inPoint = 0;
+        layer.outPoint = duration;
+        if (record.motionBlurEnabled === true) {
+            previewComp.motionBlur = true;
+            layer.motionBlur = true;
+        }
+        sceneApplyClipKeyframes(layer, record.keyframes, 0);
+
+        renderItem = app.project.renderQueue.items.add(previewComp);
+        renderItem.applyTemplate("Lossless");
+        var outputModule = renderItem.outputModule(1);
+        outputModule.file = new File(outputPath);
+        app.project.renderQueue.render();
+    } catch (renderError) {
+        app.endUndoGroup();
+        return "ERROR: Could not render keyframe preview: " + renderError.toString();
+    }
+    app.endUndoGroup();
+
+    var renderedFile = new File(outputPath);
+    if (!renderedFile.exists) return "ERROR: Keyframe preview render produced no file.";
+    return "RENDERED|" + renderedFile.fsName;
+}
+
 function sceneClearPropertyKeyframes(property) {
     if (!property) return;
     for (var keyIndex = property.numKeys; keyIndex >= 1; keyIndex--) property.removeKey(keyIndex);
+}
+
+function sceneDecodeClipKeyframes(encodedValue) {
+    if (!encodedValue) return null;
+    try {
+        var keyframes = JSON.parse(encodedValue);
+        return keyframes && keyframes.properties instanceof Array ? keyframes : null;
+    } catch (decodeError) {
+        return null;
+    }
+}
+
+function sceneCaptureClipKeyframes(layer, comp, sourceIn, sourceOut) {
+    var properties = [];
+
+    function easeSnapshot(eases) {
+        var result = [];
+        if (!eases) return result;
+        for (var easeIndex = 0; easeIndex < eases.length; easeIndex++) {
+            result.push({
+                speed: eases[easeIndex].speed,
+                influence: eases[easeIndex].influence
+            });
+        }
+        return result;
+    }
+
+    function collect(group, path) {
+        for (var propertyIndex = 1; propertyIndex <= group.numProperties; propertyIndex++) {
+            var property = group.property(propertyIndex);
+            if (!property) continue;
+            var nextPath = path.concat(propertyIndex);
+            if (typeof property.numProperties === "number" && property.numProperties > 0) {
+                collect(property, nextPath);
+                continue;
+            }
+            if (property.propertyType !== PropertyType.PROPERTY || !property.numKeys) continue;
+
+            var keys = [];
+            for (var keyIndex = 1; keyIndex <= property.numKeys; keyIndex++) {
+                var absoluteTime = property.keyTime(keyIndex);
+                var sourceTime = absoluteTime - layer.startTime;
+                if (sourceTime < sourceIn - 0.0001 || sourceTime > sourceOut + 0.0001) continue;
+
+                var key = {
+                    time: sourceTime - sourceIn,
+                    value: property.keyValue(keyIndex),
+                    inInterpolation: property.keyInInterpolationType(keyIndex),
+                    outInterpolation: property.keyOutInterpolationType(keyIndex),
+                    inEase: easeSnapshot(property.keyInTemporalEase(keyIndex)),
+                    outEase: easeSnapshot(property.keyOutTemporalEase(keyIndex)),
+                    temporalContinuous: property.keyTemporalContinuous(keyIndex),
+                    temporalAutoBezier: property.keyTemporalAutoBezier(keyIndex)
+                };
+                if (property.isSpatial) {
+                    key.inSpatialTangent = property.keyInSpatialTangent(keyIndex);
+                    key.outSpatialTangent = property.keyOutSpatialTangent(keyIndex);
+                    key.spatialContinuous = property.keySpatialContinuous(keyIndex);
+                    key.spatialAutoBezier = property.keySpatialAutoBezier(keyIndex);
+                }
+                keys.push(key);
+            }
+            if (keys.length) {
+                properties.push({
+                    path: nextPath,
+                    matchName: property.matchName || "",
+                    isSpatial: property.isSpatial === true,
+                    keys: keys
+                });
+            }
+        }
+    }
+
+    collect(layer, []);
+    return properties.length ? { properties: properties } : null;
+}
+
+function sceneFindPropertyByPath(root, path) {
+    if (!root || !path || !(path instanceof Array)) return null;
+    var property = root;
+    for (var pathIndex = 0; pathIndex < path.length; pathIndex++) {
+        try {
+            property = property.property(path[pathIndex]);
+        } catch (propertyPathError) {
+            return null;
+        }
+        if (!property) return null;
+    }
+    return property;
+}
+
+function sceneApplyClipKeyframes(layer, keyframeData, insertionTime) {
+    if (!keyframeData || !(keyframeData.properties instanceof Array)) return;
+
+    for (var propertyIndex = 0; propertyIndex < keyframeData.properties.length; propertyIndex++) {
+        var savedProperty = keyframeData.properties[propertyIndex];
+        var property = sceneFindPropertyByPath(layer, savedProperty.path);
+        if (!property || !savedProperty.keys || !savedProperty.keys.length) continue;
+        try {
+            if (typeof property.numKeys !== "number" || typeof property.setValueAtTime !== "function") continue;
+        } catch (propertyTypeError) {
+            continue;
+        }
+
+        sceneClearPropertyKeyframes(property);
+        for (var keyIndex = 0; keyIndex < savedProperty.keys.length; keyIndex++) {
+            var savedKey = savedProperty.keys[keyIndex];
+            var targetTime = insertionTime + savedKey.time;
+            property.setValueAtTime(targetTime, savedKey.value);
+            var insertedKeyIndex = property.nearestKeyIndex(targetTime);
+
+            var inEase = [];
+            var outEase = [];
+            var savedInEase = savedKey.inEase instanceof Array ? savedKey.inEase : [];
+            var savedOutEase = savedKey.outEase instanceof Array ? savedKey.outEase : [];
+            for (var easeIndex = 0; easeIndex < savedInEase.length; easeIndex++) {
+                inEase.push(new KeyframeEase(savedInEase[easeIndex].speed, savedInEase[easeIndex].influence));
+            }
+            for (var outEaseIndex = 0; outEaseIndex < savedOutEase.length; outEaseIndex++) {
+                outEase.push(new KeyframeEase(savedOutEase[outEaseIndex].speed, savedOutEase[outEaseIndex].influence));
+            }
+            try {
+                if (typeof savedKey.inInterpolation !== "number" || typeof savedKey.outInterpolation !== "number") throw new Error("Missing interpolation type");
+                property.setInterpolationTypeAtKey(insertedKeyIndex, savedKey.inInterpolation, savedKey.outInterpolation);
+                property.setTemporalEaseAtKey(insertedKeyIndex, inEase, outEase);
+                property.setTemporalContinuousAtKey(insertedKeyIndex, savedKey.temporalContinuous);
+                property.setTemporalAutoBezierAtKey(insertedKeyIndex, savedKey.temporalAutoBezier);
+            } catch (interpolationError) {}
+
+            if (savedProperty.isSpatial) {
+                try {
+                    property.setSpatialTangentsAtKey(insertedKeyIndex, savedKey.inSpatialTangent, savedKey.outSpatialTangent);
+                    property.setSpatialContinuousAtKey(insertedKeyIndex, savedKey.spatialContinuous);
+                    property.setSpatialAutoBezierAtKey(insertedKeyIndex, savedKey.spatialAutoBezier);
+                } catch (spatialError) {}
+            }
+        }
+    }
 }
 
 function sceneApplySavedReplacementProperties(layer, record, comp) {
@@ -4100,6 +4505,13 @@ function sceneApplySavedReplacementProperties(layer, record, comp) {
     if (scale) {
         sceneClearPropertyKeyframes(scale);
         scale.setValue(layer.threeDLayer ? [scaleX, scaleY, 100] : [scaleX, scaleY]);
+    }
+    if (getClipInsertKeyframes() && record.keyframes) {
+        try {
+            sceneApplyClipKeyframes(layer, record.keyframes, comp.time);
+        } catch (keyframeRestoreError) {
+            // Keyframe restore is optional for replacement operations.
+        }
     }
     if (getClipMutedInsert() === "ON") layer.audioEnabled = false;
     else if (record.audioEnabled !== null && record.audioEnabled !== undefined) layer.audioEnabled = record.audioEnabled;
@@ -4147,6 +4559,50 @@ function sceneClipFavoriteComment(record, slotKey) {
     return "SceneKeeperClipFavorite:" + encodeURIComponent(record.clipId || "");
 }
 
+function sceneClipSavedIdsFromComment(comment) {
+    var lines = String(comment || "").split(/\r?\n/);
+    var prefix = "SceneKeeperSavedClipFavorites:";
+    for (var i = 0; i < lines.length; i++) {
+        if (lines[i].indexOf(prefix) !== 0) continue;
+        try {
+            var ids = JSON.parse(decodeURIComponent(lines[i].substring(prefix.length)));
+            if (ids instanceof Array) return ids;
+        } catch (savedClipIdsError) {}
+    }
+    return [];
+}
+
+function sceneTagSavedClipFavoriteLayer(layer, comp, record) {
+    if (!layer || !comp || !record || !record.clipId) return;
+    try {
+        if (layer.containingComp !== comp || !(layer.source instanceof FootageItem) ||
+            !(layer.source.mainSource instanceof FileSource)) return;
+        var layerPath = String(layer.source.mainSource.file.fsName || "").replace(/\\/g, "/").toLowerCase();
+        var recordPath = String(record.sourcePath || "").replace(/\\/g, "/").toLowerCase();
+        var sourceIn = Number(layer.inPoint) - Number(layer.startTime);
+        if (!layerPath || layerPath !== recordPath || isNaN(sourceIn) ||
+            Math.abs(sourceIn - Number(record.sourceIn)) > CLIP_TIMESTAMP_MATCH_TOLERANCE) return;
+
+        var ids = sceneClipSavedIdsFromComment(layer.comment);
+        var clipId = String(record.clipId);
+        var alreadyTagged = false;
+        for (var idIndex = 0; idIndex < ids.length; idIndex++) {
+            if (String(ids[idIndex]) === clipId) alreadyTagged = true;
+        }
+        if (!alreadyTagged) ids.push(clipId);
+
+        var commentLines = String(layer.comment || "").split(/\r?\n/);
+        var keptLines = [];
+        for (var lineIndex = 0; lineIndex < commentLines.length; lineIndex++) {
+            if (commentLines[lineIndex].indexOf("SceneKeeperSavedClipFavorites:") !== 0) {
+                keptLines.push(commentLines[lineIndex]);
+            }
+        }
+        keptLines.push("SceneKeeperSavedClipFavorites:" + encodeURIComponent(JSON.stringify(ids)));
+        layer.comment = keptLines.join("\n");
+    } catch (tagSavedClipError) {}
+}
+
 function sceneReplaceCycleIdsFromComment(comment) {
     var match = String(comment || "").match(/(?:^|\|)cycleIds=([^|]*)/);
     if (!match) return [];
@@ -4158,6 +4614,8 @@ function sceneReplaceCycleIdsFromComment(comment) {
 
 function sceneClipIdFromComment(comment) {
     var value = String(comment || "");
+    var savedClipIds = sceneClipSavedIdsFromComment(value);
+    if (savedClipIds.length) return String(savedClipIds[0]);
     var markerMatch = value.match(/(?:^|\|)clipId=([^|]*)/);
     if (markerMatch) {
         try { return decodeURIComponent(markerMatch[1]); } catch (markerDecodeError) { return markerMatch[1]; }
@@ -4171,6 +4629,16 @@ function sceneClipIdFromComment(comment) {
 }
 
 function sceneClipRecordForLayer(layer, records) {
+    var savedClipIds = sceneClipSavedIdsFromComment(layer.comment);
+    if (savedClipIds.length) {
+        for (var savedIdIndex = 0; savedIdIndex < savedClipIds.length; savedIdIndex++) {
+            for (var savedRecordIndex = 0; savedRecordIndex < records.length; savedRecordIndex++) {
+                if (String(records[savedRecordIndex].clipId || "") === String(savedClipIds[savedIdIndex])) {
+                    return records[savedRecordIndex];
+                }
+            }
+        }
+    }
     var clipId = sceneClipIdFromComment(layer.comment);
     var footageLayer = layer;
     if (!clipId && layer.source instanceof CompItem) {

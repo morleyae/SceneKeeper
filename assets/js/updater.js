@@ -2,6 +2,9 @@
   const config = window.SceneKeeperUpdateConfig || {};
   const notice = document.getElementById("scene-keeper-update-notice");
   const noticeMessage = document.getElementById("scene-keeper-update-message");
+  const updateProgress = document.getElementById("scene-keeper-update-progress");
+  const updateProgressBar = document.getElementById("scene-keeper-update-progress-bar");
+  const updateProgressCopy = document.getElementById("scene-keeper-update-progress-copy");
   const retryUpdateButton = document.getElementById("scene-keeper-retry-update");
   const reopenPanelButton = document.getElementById("scene-keeper-reopen-panel");
   const continueWithoutUpdateButton = document.getElementById("scene-keeper-continue-without-update");
@@ -83,6 +86,54 @@
     ],
     "1.0.73": [
       "Restored the in-panel Save a Selected Clip button and in-dialog save-to-current-folder action; the standalone JSX shortcut remains removed."
+    ],
+    "1.0.74": [
+      "Added higher-quality saved clip previews at 960 × 540 and 30 fps.",
+      "Added a one-time preview upgrade prompt with Not now, Cancel, and progress tracking.",
+      "New clips now receive the improved preview quality directly after saving."
+    ],
+    "1.0.75": [
+      "Fixed the clip grid so clips appear beside each other again when the panel is wide enough.",
+      "Restored consistent clip tile spacing in Manual and Recent order."
+    ],
+    "1.0.76": [
+      "Added cache-busting for the SceneKeeper panel stylesheet and script.",
+      "Ensures users receive the corrected clip grid immediately after installing an update."
+    ],
+    "1.0.77": [
+      "Added a Restart SceneKeeper action at the top of Settings.",
+      "Reloads the extension directly without closing and reopening After Effects."
+    ],
+    "1.0.78": [
+      "Added a Check for Updates button in Settings.",
+      "Update checks now avoid cached GitHub responses and retry once after temporary network errors."
+    ],
+    "1.0.79": [
+      "Reinforced clip grid widths and tile wrappers for consistent side-by-side clip layouts.",
+      "Fixed grouped Footage sort layouts across different panel sizes and CEF versions."
+    ],
+    "1.0.80": [
+      "Replaced automatic clip grid sizing with reliable fixed column breakpoints.",
+      "Clip tiles now stay beside each other consistently across CEF and panel sizes."
+    ],
+    "1.0.81": [
+      "Restored the direct clip grid DOM structure used by SceneKeeper v1.0.73.",
+      "Removed the extra clip grid wrapper that caused one-column layouts in some CEF installations."
+    ],
+    "1.0.82": [
+      "The Windows installer window now stays open for visible error messages.",
+      "Copy and CEP registry failures now include log files and installation paths."
+    ],
+    "1.0.83": [
+      "The Windows installer closes normally after a successful installation.",
+      "Installation errors remain visible with diagnostic logs."
+    ],
+    "1.0.84": [
+      "Import now guides you through relinking footage that could not be matched automatically; one file selection updates every clip that used the source.",
+      "Recently Deleted opens faster, and the last folder session can be restored for 30 minutes with its tabs and scroll positions.",
+      "Clip editing can remove saved keyframes, save and restore keyframes separately, and save with the full footage outpoint enabled by default.",
+      "The update screen now shows download and installation progress with an approximate remaining time.",
+      "Help has been refreshed to cover current workflows and match the rest of the SceneKeeper menus."
     ]
   };
   const whatsNewDialog = document.getElementById("scene-keeper-whats-new");
@@ -91,9 +142,11 @@
   const whatsNewList = document.getElementById("scene-keeper-whats-new-list");
   const whatsNewClose = document.getElementById("scene-keeper-whats-new-close");
   let checkInFlight = false;
+  let updateRetryScheduled = false;
   let scheduledVersion = "";
   let noticeHideTimer = null;
   let continueWithoutUpdateThisSession = false;
+  let installationStartedAt = 0;
 
   function revealNotice() {
     if (!notice) return;
@@ -135,8 +188,14 @@
     creatorLink.href = "https://www.tiktok.com/@morley.ae";
   }
 
+  function normalizeReleaseVersion(tagName) {
+    let version = String(tagName || "").trim();
+    version = version.replace(/^scenekeeper-/i, "").replace(/^v/i, "");
+    return `v${version}`;
+  }
+
   function compareVersions(first, second) {
-    const parse = (version) => String(version || "").replace(/^v/i, "").split(".").map((part) => Number(part) || 0);
+    const parse = (version) => String(version || "").replace(/^scenekeeper-/i, "").replace(/^v/i, "").split(".").map((part) => Number(part) || 0);
     const a = parse(first);
     const b = parse(second);
     for (let index = 0; index < 3; index++) {
@@ -188,8 +247,12 @@
 
   function requestJson(url, callback) {
     const xhr = new XMLHttpRequest();
-    xhr.open("GET", url, true);
+    const cacheBustUrl = url.includes("?")
+      ? `${url}&t=${Date.now()}`
+      : `${url}?t=${Date.now()}`;
+    xhr.open("GET", cacheBustUrl, true);
     xhr.setRequestHeader("Accept", "application/vnd.github+json");
+    xhr.setRequestHeader("Cache-Control", "no-cache");
     xhr.setRequestHeader("X-GitHub-Api-Version", "2022-11-28");
     xhr.timeout = 15000;
     xhr.onload = () => {
@@ -202,11 +265,71 @@
     xhr.send();
   }
 
-  function downloadFile(url, destination, callback) {
+  function setUpdateProgress(value, message, indeterminate) {
+    if (!updateProgress || !updateProgressBar || !updateProgressCopy) return;
+    updateProgress.hidden = false;
+    updateProgressCopy.textContent = String(message || "");
+    if (indeterminate) {
+      updateProgressBar.removeAttribute("value");
+    } else {
+      const progressValue = Math.max(0, Math.min(100, Number(value) || 0));
+      updateProgressBar.value = progressValue;
+      updateProgressBar.setAttribute("value", String(progressValue));
+    }
+  }
+
+  function hideUpdateProgress() {
+    if (updateProgress) updateProgress.hidden = true;
+    if (updateProgressBar) {
+      updateProgressBar.value = 0;
+      updateProgressBar.setAttribute("value", "0");
+    }
+    installationStartedAt = 0;
+  }
+
+  function formatApproximateTime(seconds) {
+    const remaining = Math.max(1, Math.ceil(Number(seconds) || 1));
+    if (remaining < 60) return `about ${remaining} sec remaining`;
+    return `about ${Math.ceil(remaining / 60)} min remaining`;
+  }
+
+  function showInstallerProgress(stage, startedAt) {
+    const elapsed = Math.max(0, (Date.now() - startedAt) / 1000);
+    const text = String(stage || "").toLowerCase();
+    let stageProgress = 10;
+    if (/prepar|reading|start/.test(text)) stageProgress = 15;
+    if (/extract/.test(text)) stageProgress = 42;
+    if (/check|validat/.test(text)) stageProgress = 62;
+    if (/moving|backup/.test(text)) stageProgress = 75;
+    if (/placing|updated extension/.test(text)) stageProgress = 87;
+    if (/clean|finish/.test(text)) stageProgress = 95;
+    const elapsedProgress = Math.min(90, 12 + elapsed * 2.6);
+    const progress = Math.max(stageProgress, elapsedProgress);
+    const etaText = elapsed < 30
+      ? formatApproximateTime(30 - elapsed)
+      : "taking longer than estimated; still working";
+    setUpdateProgress(progress, `${stage || "Installing update"} · ${etaText}`);
+  }
+
+  function downloadFile(url, destination, callback, onProgress) {
     const xhr = new XMLHttpRequest();
+    const startedAt = Date.now();
     xhr.open("GET", url, true);
     xhr.responseType = "arraybuffer";
     xhr.timeout = 120000;
+    xhr.onprogress = (event) => {
+      if (!onProgress) return;
+      const elapsedSeconds = Math.max(0.1, (Date.now() - startedAt) / 1000);
+      const receivedMb = (Number(event.loaded) || 0) / (1024 * 1024);
+      if (event.lengthComputable && event.total > 0) {
+        const ratio = Math.max(0, Math.min(0.99, event.loaded / event.total));
+        const bytesPerSecond = event.loaded / elapsedSeconds;
+        const eta = bytesPerSecond > 0 ? (event.total - event.loaded) / bytesPerSecond : 30;
+        onProgress(ratio * 100, `Downloading update · ${Math.floor(ratio * 100)}% · ${formatApproximateTime(eta)}`, false);
+      } else {
+        onProgress(null, `Downloading update · ${receivedMb.toFixed(1)} MB received · remaining time unavailable`, true);
+      }
+    };
     xhr.onload = () => {
       if (xhr.status < 200 || xhr.status >= 300 || !xhr.response) return callback(new Error(`Download failed (${xhr.status})`));
       const encoding = window.cep && window.cep.encoding && window.cep.encoding.Base64;
@@ -228,8 +351,9 @@
 
   function findUpdateAsset(release) {
     const assets = release.assets || [];
-    const platformAsset = assets.find((item) => item.name === getPlatformArchiveName(release.tag_name));
-    return platformAsset || assets.find((item) => item.name === `SceneKeeper-${release.tag_name}.zip`) || null;
+    const releaseVersion = normalizeReleaseVersion(release.tag_name);
+    const platformAsset = assets.find((item) => item.name === getPlatformArchiveName(releaseVersion));
+    return platformAsset || assets.find((item) => item.name === `SceneKeeper-${releaseVersion}.zip`) || null;
   }
 
   function scheduleInstall(archivePath, version, callback) {
@@ -324,6 +448,8 @@
 
   function showInstallerStarted(version) {
     showNotice(version, false);
+    installationStartedAt = Date.now();
+    showInstallerProgress("Starting the installer", installationStartedAt);
     if (noticeMessage) {
       noticeMessage.textContent = `Installing ${version} while After Effects stays open. This message will update when it is installed.`;
     }
@@ -335,6 +461,7 @@
 
   function showDevUpdateScreen() {
     showNotice("v1.0.56 (test)", true);
+    setUpdateProgress(58, "Progress preview · about 8 sec remaining");
     if (noticeMessage) {
       noticeMessage.textContent = "This is a preview of the update screen. The update could not be installed. No files were downloaded or changed.";
     }
@@ -350,6 +477,7 @@
 
   function setNoticeMessage(message) {
     if (!notice) return;
+    hideUpdateProgress();
     if (noticeMessage) noticeMessage.textContent = String(message || "");
     else notice.textContent = String(message || "");
     if (continueWithoutUpdateButton) continueWithoutUpdateButton.hidden = false;
@@ -357,6 +485,7 @@
   }
 
   function monitorInstallResult(version, startedAt, lastProgress) {
+    showInstallerProgress(lastProgress || "Starting the installer", startedAt);
     const cep = window.__adobe_cep__;
     const fs = window.cep && window.cep.fs;
     const userData = cep ? normalizePath(cep.getSystemPath("userData")) : "";
@@ -368,11 +497,13 @@
         const progress = lines.slice(1).join(" ").trim();
         if (progress) {
           lastProgress = progress;
+          showInstallerProgress(progress, startedAt);
           if (noticeMessage) noticeMessage.textContent = `Installing ${version}: ${progress}`;
           else if (notice) notice.textContent = `Installing ${version}: ${progress}`;
         }
       }
       if (lines[0] === "INSTALLED") {
+        setUpdateProgress(100, "Update installed.");
         if (noticeMessage) noticeMessage.textContent = `SceneKeeper ${version} is installed. Finish the installation with the button below.`;
         else if (notice) notice.textContent = `SceneKeeper ${version} is installed. Finish the installation with the button below.`;
         if (retryUpdateButton) retryUpdateButton.hidden = true;
@@ -447,6 +578,7 @@
   }
 
   function clearNotice() {
+    hideUpdateProgress();
     if (noticeMessage) noticeMessage.textContent = "";
     else notice.textContent = "";
     if (retryUpdateButton) retryUpdateButton.hidden = true;
@@ -584,7 +716,13 @@
     const resultPath = `${userData}/SceneKeeper/updates/pending-update.json.result`;
     const result = fs && typeof fs.readFile === "function" ? fs.readFile(resultPath) : null;
     const failed = result && result.err === 0 && result.data && String(result.data).split(/\r?\n/)[0] === "ERROR";
-    showNotice(pendingVersion, Boolean(failed));
+    if (failed) {
+      showNotice(pendingVersion, true);
+    } else {
+      scheduledVersion = pendingVersion;
+      showInstallerStarted(pendingVersion);
+      startInstallResultMonitor(pendingVersion);
+    }
     if (failed && noticeMessage) {
       const details = String(result.data).split(/\r?\n/).slice(1).join(" ").trim();
       noticeMessage.textContent = `SceneKeeper ${pendingVersion} could not be installed${details ? `: ${details}` : ". Please retry the installation."}`;
@@ -648,16 +786,28 @@
       if (continueWithoutUpdateThisSession) return;
       if (releaseError) {
         clearNotice();
+        if (!updateRetryScheduled) {
+          updateRetryScheduled = true;
+          window.setTimeout(() => {
+            updateRetryScheduled = false;
+            if (!continueWithoutUpdateThisSession && !scheduledVersion) checkForUpdates();
+          }, 15000);
+        }
         return;
       }
-      if (!release || release.draft || release.prerelease || compareVersions(release.tag_name, config.currentVersion) <= 0) {
+      if (!release || release.draft || release.prerelease) {
         clearNotice();
         return;
       }
-      showUpdateProblem(`SceneKeeper ${release.tag_name} was found and is downloading. The panel will tell you when it is installed and ready to use.`);
+      const releaseVersion = normalizeReleaseVersion(release.tag_name);
+      if (compareVersions(releaseVersion, config.currentVersion) <= 0) {
+        clearNotice();
+        return;
+      }
+      showUpdateProblem(`SceneKeeper ${releaseVersion} was found and is downloading. The panel will tell you when it is installed and ready to use.`);
       const asset = findUpdateAsset(release);
       if (!asset || !asset.browser_download_url) {
-        showUpdateProblem(`SceneKeeper ${release.tag_name} is available, but its download package could not be found. Please contact support.`);
+        showUpdateProblem(`SceneKeeper ${releaseVersion} is available, but its download package could not be found. Please contact support.`);
         return;
       }
 
@@ -665,26 +815,30 @@
       const userData = cep ? normalizePath(cep.getSystemPath("userData")) : "";
       const updateDirectory = `${userData}/SceneKeeper/updates`;
       if (!userData || !makeDirectory(`${userData}/SceneKeeper`) || !makeDirectory(updateDirectory)) {
-        showUpdateProblem(`SceneKeeper ${release.tag_name} was found, but its temporary update folder could not be prepared.`);
+        showUpdateProblem(`SceneKeeper ${releaseVersion} was found, but its temporary update folder could not be prepared.`);
         return;
       }
       const archivePath = `${updateDirectory}/${asset.name}`;
+      setUpdateProgress(null, "Connecting to download…", true);
       downloadFile(asset.browser_download_url, archivePath, (downloadError) => {
         if (continueWithoutUpdateThisSession) return;
         if (downloadError) {
-          showUpdateProblem(`SceneKeeper ${release.tag_name} was found, but the download failed. Try again the next time you open SceneKeeper.`);
+          showUpdateProblem(`SceneKeeper ${releaseVersion} was found, but the download failed. Try again the next time you open SceneKeeper.`);
           return;
         }
-        scheduleInstall(archivePath, release.tag_name, (installError) => {
+        setUpdateProgress(100, "Download complete · preparing installer");
+        scheduleInstall(archivePath, releaseVersion, (installError) => {
           if (installError) {
-            showUpdateProblem(`SceneKeeper ${release.tag_name} was downloaded, but automatic installation could not be started: ${installError.message}. Try again the next time you open SceneKeeper.`);
+            showUpdateProblem(`SceneKeeper ${releaseVersion} was downloaded, but automatic installation could not be started: ${installError.message}. Try again the next time you open SceneKeeper.`);
             return;
           }
-          setPendingUpdateVersion(release.tag_name);
-          scheduledVersion = release.tag_name;
-          showInstallerStarted(release.tag_name);
-          startInstallResultMonitor(release.tag_name);
+          setPendingUpdateVersion(releaseVersion);
+          scheduledVersion = releaseVersion;
+          showInstallerStarted(releaseVersion);
+          startInstallResultMonitor(releaseVersion);
         });
+      }, (progress, message, indeterminate) => {
+        setUpdateProgress(progress, message, indeterminate);
       });
     });
   }
@@ -718,6 +872,7 @@
         }
       });
     });
+    window.SceneKeeperCheckForUpdates = checkForUpdates;
     if (window.SceneKeeperAppReady) checkForUpdates();
     else window.addEventListener("scenekeeper-app-ready", () => checkForUpdates(), { once: true });
   } else {

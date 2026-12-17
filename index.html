@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SceneKeeper</title>
-  <link rel="stylesheet" href="./assets/css/panel.css">
+  <link rel="stylesheet" href="./assets/css/panel.css?v=1.0.94">
   <link rel="stylesheet" href="./assets/css/license.css?v=1">
   <link rel="stylesheet" href="./assets/css/suite.css?v=1">
 </head>
@@ -61,10 +61,20 @@
     <div class="help-modal-content missing-footage-content panel-fullscreen-content">
       <button id="missing-footage-close" class="settings-close" type="button" aria-label="Close missing footage">×</button>
       <h2 id="missing-footage-title">Missing Footage</h2>
-      <p class="clip-trash-note">Relink each missing source. All clips using the same source update together.</p>
+      <p id="missing-footage-copy" class="clip-trash-note">Relink each missing source. All clips using the same source update together.</p>
       <div id="missing-footage-list" class="missing-footage-list" role="list" aria-label="Missing footage sources"></div>
       <div class="confirm-actions">
         <button id="missing-footage-done" class="secondary" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+  <div id="explorer-restore-dialog" class="confirm-box explorer-restore-dialog" role="dialog" aria-modal="true" aria-labelledby="explorer-restore-title" aria-describedby="explorer-restore-copy" hidden>
+    <div class="confirm-box-content explorer-restore-content">
+      <h2 id="explorer-restore-title" class="confirm-copy">Restore your last SceneKeeper session?</h2>
+      <p id="explorer-restore-copy">Reopen your folders and tabs at their saved scroll positions.</p>
+      <div class="confirm-actions">
+        <button id="explorer-restore-skip" class="secondary" type="button">Start fresh</button>
+        <button id="explorer-restore-confirm" type="button">Restore session</button>
       </div>
     </div>
   </div>
@@ -75,15 +85,6 @@
       <div class="confirm-actions">
         <button id="cancel-clip-trash-action" class="secondary" type="button">Cancel</button>
         <button id="confirm-clip-trash-action" class="danger" type="button">Delete permanently</button>
-      </div>
-    </div>
-  </div>
-  <div id="explorer-restore-dialog" class="confirm-box explorer-restore-dialog" role="dialog" aria-modal="true" aria-labelledby="explorer-restore-title" hidden>
-    <div class="confirm-box-content explorer-restore-content">
-      <p id="explorer-restore-title" class="confirm-copy explorer-restore-title">Restore previously opened folders and tabs?</p>
-      <div class="confirm-actions explorer-restore-actions">
-        <button id="explorer-restore-skip" class="secondary compact" type="button">No</button>
-        <button id="explorer-restore-confirm" class="compact" type="button">Restore</button>
       </div>
     </div>
   </div>
@@ -104,31 +105,32 @@
         <h2 id="help-title">SceneKeeper Help</h2>
         <button id="help-close" class="settings-close" type="button" aria-label="Close help">×</button>
       </div>
+      <p class="help-intro">Save useful moments from your After Effects projects, then find and reuse them.</p>
       <button id="start-guided-tutorial" class="secondary guided-tour-help-button" type="button">Start Guided Tutorial</button>
       <div class="help-list">
         <div class="help-group">
-          <div class="help-group-title">Basics</div>
+          <div class="help-group-title">Save and reuse</div>
           <div class="help-items">
-            <div class="help-item"><strong>Save and insert</strong><p>Select a layer in After Effects, then click Save a Selected Clip. Double-click a saved clip to insert it at the playhead; click once to select it.</p></div>
-            <div class="help-item"><strong>Organize</strong><p>Search clips, right-click an empty area to reorder clips or folders, open folders with a double-click, and right-click an item for more actions.</p></div>
-            <div class="help-item"><strong>Missing footage</strong><p>Open Missing Footage to find unavailable sources and relink them. Clips using the same source update together.</p></div>
+            <div class="help-item"><strong>Save a clip</strong><p>Select one or more layers in After Effects and choose <b>Save Selected Clip</b>. Choose a name and destination folder.</p></div>
+            <div class="help-item"><strong>Insert it again</strong><p>Click a tile to select it. Double-click to insert at the playhead. Use the tile’s action menu to edit, move, or delete it.</p></div>
+            <div class="help-item"><strong>Find and organize</strong><p>Search by clip or footage name, browse folders, and open more than one folder in tabs. Drag to reorder, or right-click for more actions.</p></div>
           </div>
         </div>
 
         <div class="help-group">
-          <div class="help-group-title">Quick actions</div>
+          <div class="help-group-title">Keep your library safe</div>
           <div class="help-items">
-            <div class="help-item"><strong>Quick delete</strong><p>Hold Shift and click an item's actions/trash button to delete without the confirmation dialog. It moves to Recently Deleted; it is not permanently erased.</p></div>
-            <div class="help-item"><strong>Undo</strong><p>Use the Undo button to reverse the most recent SceneKeeper or After Effects action.</p></div>
-            <div class="help-item"><strong>Recover and transfer</strong><p>Use the trash button to restore or permanently delete items. The document button imports or exports library data.</p></div>
+            <div class="help-item"><strong>Undo and recover</strong><p>Undo reverses the latest supported SceneKeeper action. Deleted items stay in Recently Deleted, where you can restore them or remove them permanently.</p></div>
+            <div class="help-item"><strong>Back up or move your library</strong><p>Use Import / Export to transfer library data. Imports guide you through locating footage that could not be matched automatically. Your latest folder session can be restored when you reopen SceneKeeper within 30 minutes.</p></div>
+            <div class="help-item"><strong>Relink missing footage</strong><p>Open Missing Footage to locate unavailable source files. Relinking a source updates every saved clip that uses it.</p></div>
           </div>
         </div>
 
         <div class="help-group">
-          <div class="help-group-title">Settings and support</div>
+          <div class="help-group-title">Make it yours</div>
           <div class="help-items">
-            <div class="help-item"><strong>Settings</strong><p>Use the gear button to configure previews and clip-saving/insertion defaults.</p></div>
-            <div class="help-item"><strong>License help / device change</strong><p>Message <strong>morley.ae</strong> on Discord for support or to move a purchased key to a new device.</p></div>
+            <div class="help-item"><strong>Settings and workspaces</strong><p>Adjust preview size and playback, choose which clip properties to save or restore, and save folder layouts as workspaces.</p></div>
+            <div class="help-item"><strong>Need a hand?</strong><p>Run the guided tour any time. For license or device transfer help, message <b>morley.ae</b> on Discord.</p></div>
           </div>
         </div>
       </div>
@@ -163,6 +165,20 @@
         <button id="settings-close" class="settings-close" type="button" aria-label="Close settings">×</button>
       </div>
       <div class="settings-switch-list">
+        <div class="settings-switch-row license-settings-row">
+          <div class="settings-switch-copy">
+            <strong>Restart SceneKeeper</strong>
+            <small>Reload this extension without closing After Effects</small>
+          </div>
+          <button id="restart-extension-button" class="secondary compact" type="button">Restart</button>
+        </div>
+        <div class="settings-switch-row license-settings-row">
+          <div class="settings-switch-copy">
+            <strong>Check for Updates</strong>
+            <small>Check GitHub for the latest SceneKeeper release</small>
+          </div>
+          <button id="check-for-updates-button" class="secondary compact" type="button">Check</button>
+        </div>
         <div class="settings-switch-row license-settings-row">
           <div class="settings-switch-copy">
             <strong>SceneKeeper License</strong>
@@ -219,6 +235,29 @@
         <label class="save-default-option"><input id="save-default-position" type="checkbox" checked><span>Save position</span></label>
         <label class="save-default-option"><input id="save-default-scale" type="checkbox" checked><span>Save scale</span></label>
         <label class="save-default-option"><input id="save-default-audio" type="checkbox" checked><span>Save layer audio state</span></label>
+        <label class="save-default-option"><input id="save-default-footage-outpoint" type="checkbox" checked><span>Use full footage outpoint when saving</span></label>
+        <div class="settings-switch-row">
+          <div class="settings-switch-copy">
+            <strong>Save keyframes</strong>
+            <small>Save Position, Anchor Point, and animated clip properties</small>
+          </div>
+          <label class="settings-switch" aria-label="Save clip keyframes">
+            <input id="save-keyframes-enabled" type="checkbox" checked>
+            <span class="settings-switch-track" aria-hidden="true"></span>
+            <span class="settings-switch-state" id="save-keyframes-state">On</span>
+          </label>
+        </div>
+        <div class="settings-switch-row">
+          <div class="settings-switch-copy">
+            <strong>Insert keyframes</strong>
+            <small>Restore saved Position, Anchor Point, and animated clip properties</small>
+          </div>
+          <label class="settings-switch" aria-label="Insert clip keyframes">
+            <input id="insert-keyframes-enabled" type="checkbox" checked>
+            <span class="settings-switch-track" aria-hidden="true"></span>
+            <span class="settings-switch-state" id="insert-keyframes-state">On</span>
+          </label>
+        </div>
         <div class="settings-switch-row">
           <div class="settings-switch-copy">
             <strong>Hover preview</strong>
@@ -619,32 +658,55 @@
     <div id="clip-edit-dialog" class="confirm-box" role="dialog" aria-modal="true" aria-labelledby="clip-edit-dialog-title" hidden>
       <div class="confirm-box-content clip-edit-dialog-content">
         <p id="clip-edit-dialog-title" class="confirm-copy">Edit Clip</p>
-        <div class="clip-edit-field clip-edit-audio-field">
-          <span>Layer audio</span>
-          <label class="settings-switch clip-audio-switch">
-            <input id="clip-edit-audio-toggle" type="checkbox">
-            <span class="settings-switch-track" aria-hidden="true"></span>
-            <span id="clip-edit-audio-state" class="settings-switch-state">Off</span>
-          </label>
+        <div class="clip-edit-layer-options">
+          <div class="clip-edit-field clip-edit-layer-option">
+            <span>Layer audio</span>
+            <label class="settings-switch clip-layer-option-switch">
+              <input id="clip-edit-audio-toggle" type="checkbox">
+              <span class="settings-switch-track" aria-hidden="true"></span>
+              <span id="clip-edit-audio-state" class="settings-switch-state">Off</span>
+            </label>
+          </div>
+          <div class="clip-edit-field clip-edit-layer-option">
+            <span>Motion Blur</span>
+            <label class="settings-switch clip-layer-option-switch">
+              <input id="clip-edit-motion-blur-toggle" type="checkbox">
+              <span class="settings-switch-track" aria-hidden="true"></span>
+              <span id="clip-edit-motion-blur-state" class="settings-switch-state">Off</span>
+            </label>
+          </div>
         </div>
         <div class="clip-edit-grid">
           <label class="clip-edit-field clip-edit-name-field"><span>Name</span><input id="clip-edit-name" type="text" required></label>
           <label class="clip-edit-field"><span>In (seconds)</span><input id="clip-edit-in" type="number" min="0" step="0.1" required></label>
           <label class="clip-edit-field"><span>Out (seconds)</span><input id="clip-edit-out" type="number" min="0" step="0.1" required></label>
-          <label class="clip-edit-field"><span>Position X</span><input id="clip-edit-position-x" type="number" step="0.1"></label>
-          <label class="clip-edit-field"><span>Position Y</span><input id="clip-edit-position-y" type="number" step="0.1"></label>
+          <label class="clip-edit-field"><span>Position X</span><input id="clip-edit-position-x" type="number" step="0.1"><small id="clip-edit-position-x-hint" class="clip-edit-field-hint" hidden>Controlled by saved keyframes</small></label>
+          <label class="clip-edit-field"><span>Position Y</span><input id="clip-edit-position-y" type="number" step="0.1"><small id="clip-edit-position-y-hint" class="clip-edit-field-hint" hidden>Controlled by saved keyframes</small></label>
           <div class="clip-edit-scale-row">
-            <label class="clip-edit-field"><span>Scale X (%)</span><input id="clip-edit-scale-x" type="number" step="0.1"></label>
-            <label class="clip-edit-field"><span>Scale Y (%)</span><input id="clip-edit-scale-y" type="number" step="0.1"></label>
+            <label class="clip-edit-field"><span>Scale X (%)</span><input id="clip-edit-scale-x" type="number" step="0.1"><small id="clip-edit-scale-x-hint" class="clip-edit-field-hint" hidden>Controlled by saved keyframes</small></label>
+            <label class="clip-edit-field"><span>Scale Y (%)</span><input id="clip-edit-scale-y" type="number" step="0.1"><small id="clip-edit-scale-y-hint" class="clip-edit-field-hint" hidden>Controlled by saved keyframes</small></label>
             <button id="clip-edit-scale-link" class="secondary clip-edit-scale-link" type="button" aria-pressed="true" aria-label="Unlink scale values" title="Scale values are linked">
               <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 9.8 9.8 6.2m-5 5H3.5a2.5 2.5 0 0 1 0-5h2m5 0h1a2.5 2.5 0 0 1 0 5h-2"/></svg>
             </button>
           </div>
         </div>
         <p id="clip-edit-error" class="clip-edit-error" role="alert" hidden></p>
-        <div class="confirm-actions clip-edit-actions">
-          <button id="cancel-clip-edit-button" class="secondary" type="button">Cancel</button>
-          <button id="confirm-clip-edit-button" type="button">Save Changes</button>
+        <div class="clip-edit-footer">
+          <button id="remove-clip-keyframes-button" class="danger compact clip-remove-keyframes-button" type="button">Remove All Keyframes</button>
+          <div class="confirm-actions clip-edit-actions">
+            <button id="cancel-clip-edit-button" class="secondary" type="button">Cancel</button>
+            <button id="confirm-clip-edit-button" type="button">Save Changes</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="remove-clip-keyframes-confirmation" class="confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="remove-clip-keyframes-confirmation-text" hidden>
+      <div class="confirm-box-content">
+        <p id="remove-clip-keyframes-confirmation-text" class="confirm-copy">Remove all saved keyframes from this clip, including tracking keyframes?</p>
+        <p class="clip-trash-warning">This cannot be undone.</p>
+        <div class="confirm-actions">
+          <button id="cancel-remove-clip-keyframes" class="secondary" type="button">Cancel</button>
+          <button id="confirm-remove-clip-keyframes" class="danger" type="button">Remove All Keyframes</button>
         </div>
       </div>
     </div>
@@ -663,10 +725,32 @@
   <div id="panel-tooltip" class="panel-tooltip" role="tooltip" aria-hidden="true" hidden></div>
   <button id="panel-fullscreen-close" class="panel-fullscreen-close" type="button" aria-label="Close current page" hidden>×</button>
   <div id="action-notification" class="action-notification" role="status" aria-live="polite" hidden></div>
+  <div id="preview-upgrade-dialog" class="confirm-box preview-upgrade-dialog" role="dialog" aria-modal="true" aria-labelledby="preview-upgrade-title" hidden>
+    <div class="confirm-box-content preview-upgrade-content">
+      <h2 id="preview-upgrade-title" class="confirm-copy">Upgrade Clip Previews</h2>
+      <p>For better preview quality, SceneKeeper needs to recreate your existing clip previews once. This may take a while. New clips saved after this upgrade will automatically receive the improved preview quality.</p>
+      <div id="preview-upgrade-progress" class="preview-upgrade-progress" hidden>
+        <progress id="preview-upgrade-progress-bar" max="100" value="0"></progress>
+        <div class="preview-upgrade-progress-copy">
+          <span id="preview-upgrade-progress-status">Preparing previews...</span>
+          <span id="preview-upgrade-progress-count">0 / 0</span>
+        </div>
+      </div>
+      <div class="confirm-actions">
+        <button id="preview-upgrade-not-now" class="secondary" type="button">Not now</button>
+        <button id="preview-upgrade-cancel" class="secondary" type="button" hidden>Cancel</button>
+        <button id="preview-upgrade-create" type="button">Create New Previews</button>
+      </div>
+    </div>
+  </div>
   <div id="scene-keeper-update-notice" class="scene-keeper-update-notice" role="dialog" aria-modal="true" aria-labelledby="scene-keeper-update-title" hidden>
     <section class="scene-keeper-update-card">
       <h2 id="scene-keeper-update-title">SceneKeeper Update</h2>
       <p id="scene-keeper-update-message" role="status" aria-live="polite"></p>
+      <div id="scene-keeper-update-progress" class="scene-keeper-update-progress" hidden>
+        <progress id="scene-keeper-update-progress-bar" max="100" value="0" aria-label="Update progress"></progress>
+        <span id="scene-keeper-update-progress-copy" role="status" aria-live="polite"></span>
+      </div>
       <p class="scene-keeper-update-help">Having trouble? <a id="scene-keeper-manual-update-link" href="https://github.com/morleyae/SceneKeeper/releases/latest">Download the latest version manually</a>. For help, contact <strong>morley.ae</strong> on Discord.</p>
       <div class="scene-keeper-update-actions">
         <button id="scene-keeper-retry-update" type="button" hidden>Retry Update Install</button>
@@ -693,8 +777,8 @@
   <script src="./assets/js/license-config.js"></script>
   <script src="./assets/js/license.js"></script>
   <script src="./assets/js/update-config.js"></script>
-  <script src="./assets/js/updater.js?v=2"></script>
-  <script src="./assets/js/panel.js"></script>
+  <script src="./assets/js/updater.js?v=3"></script>
+  <script src="./assets/js/panel.js?v=1.0.92"></script>
   <script src="./assets/js/license-config.js?v=1"></script>
   <script src="./assets/js/license.js?v=1"></script>
   <script src="./assets/js/components.js?v=1"></script>

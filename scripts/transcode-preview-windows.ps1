@@ -162,18 +162,18 @@ try {
   if (Try-WindowsMediaTranscoder) { exit 0 }
 
   $ffmpeg = Get-PreviewFfmpeg
-  $vf = "scale=480:480:force_original_aspect_ratio=decrease:force_divisible_by=2,fps=15"
+  $vf = "scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30"
   $commonArguments = @(
     "-hide_banner", "-loglevel", "error", "-y", "-ss", $StartSeconds.ToString([Globalization.CultureInfo]::InvariantCulture),
     "-i", $SourcePath, "-t", $DurationSeconds.ToString([Globalization.CultureInfo]::InvariantCulture),
-    "-vf", $vf, "-an", "-c:v", "h264_mf", "-b:v", "200k", "-pix_fmt", "yuv420p",
+    "-vf", $vf, "-an", "-c:v", "h264_mf", "-b:v", "1200k", "-pix_fmt", "yuv420p",
     "-movflags", "+faststart", $OutputPath
   )
   $hardwareArguments = @(
     "-hide_banner", "-loglevel", "error", "-y", "-hwaccel", "d3d11va",
     "-ss", $StartSeconds.ToString([Globalization.CultureInfo]::InvariantCulture),
     "-i", $SourcePath, "-t", $DurationSeconds.ToString([Globalization.CultureInfo]::InvariantCulture),
-    "-vf", $vf, "-an", "-c:v", "h264_mf", "-hw_encoding", "1", "-b:v", "200k", "-pix_fmt", "yuv420p",
+    "-vf", $vf, "-an", "-c:v", "h264_mf", "-hw_encoding", "1", "-b:v", "1200k", "-pix_fmt", "yuv420p",
     "-movflags", "+faststart", $OutputPath
   )
   try {
